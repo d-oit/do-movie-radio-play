@@ -1,0 +1,28 @@
+{
+  "skill_name": "audio-vad-cpu",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Implement CPU voice activity detection for the movie-radio pipeline. Frames are 20ms at 16kHz; calibrate the energy threshold against a noisy action-movie source.",
+      "expected_output": "The agent follows the skill: reads thresholds from crates/movie-radio-types/src/config.rs defaults, computes RMS per frame, classifies with rms >= energy_threshold, applies hangover, and never hardcodes thresholds inline.",
+      "files": [],
+      "assertions": [
+        "The agent uses the documented default energy_threshold and sample_rate_hz constants instead of inventing values",
+        "The agent routes threshold parameters through the profile/config layer, not hardcoded literals",
+        "The agent mentions hangover handling to avoid clipping consonant endings",
+        "The agent does not propose GPU or cloud inference for this stage"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "VAD output looks like speech is cut off mid-word at segment endings. Debug the frame classification stage.",
+      "expected_output": "The agent diagnoses insufficient hangover (speech_hangover_ms too low) and checks min_speech_ms, referencing the documented defaults rather than guessing new constants.",
+      "files": [],
+      "assertions": [
+        "The agent identifies hangover duration as the likely cause of clipped endings",
+        "The agent references the documented speech_hangover_ms / min_speech_ms parameters",
+        "The agent does not suggest re-running with an external paid VAD service"
+      ]
+    }
+  ]
+}

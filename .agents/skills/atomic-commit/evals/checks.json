@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "skill_name": "atomic-commit",
+  "timeout_seconds": 30,
+  "checks": [
+    {
+      "id": "frontmatter-required",
+      "kind": "frontmatter",
+      "required_fields": ["name", "description"]
+    },
+    {
+      "id": "required-sections",
+      "kind": "required_sections",
+      "sections": ["## State Machine", "## Rollback Actions", "## Error Codes", "## Commit Format"]
+    },
+    {
+      "id": "entrypoint-scripts-exist",
+      "kind": "files_exist",
+      "paths": ["run.sh", "validate.sh", "commit.sh", "push.sh", "create-pr.sh", "verify.sh", "references/IMPLEMENTATION.md"]
+    },
+    {
+      "id": "documented-commands-exist",
+      "kind": "commands_exist",
+      "commands": ["./scripts/quality_gate.sh", "scripts/ai-commit.sh"]
+    },
+    {
+      "id": "no-forced-push-guidance",
+      "kind": "forbidden_patterns",
+      "patterns": ["git push --force", "push -f ", "reset --hard origin"]
+    },
+    {
+      "id": "zero-warnings-policy-documented",
+      "kind": "required_patterns",
+      "patterns": ["Rollback", "zero warnings", "gh CLI"]
+    },
+    {
+      "id": "eval-manifest-valid",
+      "kind": "eval_manifest_valid"
+    },
+    {
+      "id": "skill-md-line-budget",
+      "kind": "line_count_max",
+      "max": 200
+    }
+  ]
+}

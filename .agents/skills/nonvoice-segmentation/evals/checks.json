@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "skill_name": "nonvoice-segmentation",
+  "timeout_seconds": 30,
+  "checks": [
+    {
+      "id": "frontmatter-required",
+      "kind": "frontmatter",
+      "required_fields": ["name", "description"]
+    },
+    {
+      "id": "required-sections",
+      "kind": "required_sections",
+      "sections": ["## When to use", "## Domain model", "## Implementation workflow"]
+    },
+    {
+      "id": "pipeline-stage-names-documented",
+      "kind": "required_patterns",
+      "patterns": ["classify_frames", "smooth_speech", "speech_segments", "merge_close_segments", "invert_to_non_voice"]
+    },
+    {
+      "id": "source-references-exist",
+      "kind": "files_exist",
+      "paths": ["repo:crates/movie-radio-types/src"]
+    },
+    {
+      "id": "declared-fixtures-exist",
+      "kind": "fixtures_exist",
+      "paths": ["fixtures/frames-example.json"]
+    },
+    {
+      "id": "eval-manifest-valid",
+      "kind": "eval_manifest_valid"
+    }
+  ]
+}

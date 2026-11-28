@@ -1,0 +1,13 @@
+{
+  "description": "Deterministic input fixture for the nonvoice-segmentation eval: 10 frames of 20ms VAD output at 16kHz (200ms total). Frame booleans are the raw energy-engine classification (true = speech).",
+  "frame_ms": 20,
+  "sample_rate_hz": 16000,
+  "total_ms": 200,
+  "config": {
+    "energy_threshold": 0.015,
+    "speech_hangover_ms": 200,
+    "min_speech_ms": 120,
+    "merge_gap_ms": 300
+  },
+  "frames": [true, true, true, true, true, true, true, false, false, false]
+}

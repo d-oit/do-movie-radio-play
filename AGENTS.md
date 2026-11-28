@@ -52,6 +52,7 @@ The `VERSION` file in the root is the single source of truth. Never edit version
 | Quality Gate | `RUSTUP_TOOLCHAIN=stable-x86_64-unknown-linux-gnu bash scripts/quality_gate.sh` |
 | Docs Update | `bash scripts/update-all-docs.sh` |
 | Commit | `bash scripts/ai-commit.sh` |
+| Skill Evals | `make skill-evals` |
 
 ## Harness Sensors (`do-harness.toml`)
 - **Setup**: `do-harness.toml` defines repo sensor mappings for `feedback`, `verification`, `release`, `benchmarks`, and `audio_integration`.
@@ -70,6 +71,9 @@ The `VERSION` file in the root is the single source of truth. Never edit version
 - **Pre-existing issues**: Address pre-existing warnings or document in `plans/FOLLOWUPS.md`.
 - **LLM providers**: Only OpenRouter, Ollama, or merge.dev. Never add a direct OpenAI/Anthropic endpoint or key; route through `movie_radio_types::llm_policy` (ADR-131).
 - **Narration content**: Any code generating narration/gap-filling text must describe actual detected content (grounded in segment tags/context) — never content-free filler (e.g. bare "Stille."/"Pause."). See [ADR-128](plans/adr/0128-audio-description-standards.md) and [`.agents/skills/audio-description-writer/SKILL.md`](.agents/skills/audio-description-writer/SKILL.md).
+
+## Skill Evaluations
+- `.agents/skills/*/evals/checks.json` defines deterministic, offline evals run by `scripts/eval-skills.py`; model-dependent evals in `evals.json` are opt-in only. See [`.agents/skills/EVALS.md`](.agents/skills/EVALS.md).
 
 ## Skill Activation Policy
 - Non-voice segmentation: Load [`.agents/skills/nonvoice-segmentation/SKILL.md`](.agents/skills/nonvoice-segmentation/SKILL.md)

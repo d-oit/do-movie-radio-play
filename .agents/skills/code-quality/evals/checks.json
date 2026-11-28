@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "skill_name": "code-quality",
+  "timeout_seconds": 30,
+  "checks": [
+    {
+      "id": "frontmatter-required",
+      "kind": "frontmatter",
+      "required_fields": ["name", "description", "license"]
+    },
+    {
+      "id": "required-sections",
+      "kind": "required_sections",
+      "sections": ["## Quick Check", "## When to Use", "## Core Principles"]
+    },
+    {
+      "id": "core-principles-documented",
+      "kind": "required_patterns",
+      "patterns": ["DRY", "Single Responsibility", "Magic Numbers"]
+    },
+    {
+      "id": "eval-manifest-valid",
+      "kind": "eval_manifest_valid"
+    }
+  ]
+}

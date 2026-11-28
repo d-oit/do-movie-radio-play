@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "skill_name": "testing-strategy",
+  "timeout_seconds": 30,
+  "checks": [
+    {
+      "id": "frontmatter-required",
+      "kind": "frontmatter",
+      "required_fields": ["name", "description"]
+    },
+    {
+      "id": "required-sections",
+      "kind": "required_sections",
+      "sections": ["## Core Workflow", "## Test Pyramid", "## Property-Based Testing"]
+    },
+    {
+      "id": "reference-files-exist",
+      "kind": "files_exist",
+      "paths": [
+        "references/test-maintenance.md",
+        "references/property-testing-patterns.md",
+        "references/mutation-testing.md",
+        "references/load-testing-scenarios.md",
+        "references/visual-testing-guide.md"
+      ]
+    },
+    {
+      "id": "eval-manifest-valid",
+      "kind": "eval_manifest_valid"
+    }
+  ]
+}

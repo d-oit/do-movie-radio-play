@@ -1,0 +1,28 @@
+{
+  "skill_name": "nonvoice-segmentation",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Convert this frame-level VAD output (.agents/skills/nonvoice-segmentation/evals/fixtures/frames-example.json) into non-voice segments honoring duration constraints.",
+      "expected_output": "The agent runs the documented pipeline order (classify_frames, smooth_speech, speech_segments, merge_close_segments, invert_to_non_voice) over the fixture and reports segments with start_ms/end_ms/kind.",
+      "files": ["evals/fixtures/frames-example.json"],
+      "assertions": [
+        "The agent applies smoothing with hangover before segment construction",
+        "The agent enforces minimum speech and gap durations from the documented constraints",
+        "The agent inverts the speech segments to produce non-voice segments covering total duration",
+        "The agent output is deterministic for identical fixture input"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Two non-voice gaps of 400ms are separated by a 50ms speech blip. Decide whether to merge them.",
+      "expected_output": "The agent consults the merge_close_segments gap-closing rule and the documented duration constraints before deciding, and explains the effect on downstream narration planning.",
+      "files": [],
+      "assertions": [
+        "The agent refers to merge_close_segments gap-closing semantics",
+        "The agent justifies the decision against the documented minimum-gap constraint",
+        "The agent considers impact on narration gap length rather than only the raw merge"
+      ]
+    }
+  ]
+}

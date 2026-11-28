@@ -1,0 +1,28 @@
+{
+  "skill_name": "self-learning-calibration",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "The action profile keeps missing dialogue in explosion-heavy scenes. Calibrate the threshold using the latest manual review corrections.",
+      "expected_output": "The agent follows the skill: loads CorrectionRecord entries from corrections/, runs run_calibration against the action profile, proposes a threshold delta grounded in the correction statistics, and writes results to analysis/learnings/latest-calibration.json.",
+      "files": [],
+      "assertions": [
+        "The agent uses correction feedback data rather than guessing a new threshold",
+        "The agent references the profile table (action = +0.010 threshold delta) as the baseline",
+        "The agent requires sufficient corrections per profile before trusting the calibration",
+        "The agent avoids corrections from a single media file dominating the dataset"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Only 8 corrections exist for the documentary profile. Should we apply the calibrated threshold?",
+      "expected_output": "The agent identifies this as insufficient data per the skill's calibration-size guidance and recommends gathering more corrections instead of shipping the adjustment.",
+      "files": [],
+      "assertions": [
+        "The agent recognizes the minimum-corrections guidance before applying a delta",
+        "The agent recommends collecting more labeled corrections rather than shipping",
+        "The agent does not propose disabling the profile system entirely"
+      ]
+    }
+  ]
+}

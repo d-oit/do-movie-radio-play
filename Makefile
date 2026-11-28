@@ -33,5 +33,8 @@ doctor:
 skills:
 	bash scripts/validate-skills.sh
 
+skill-evals:
+	python3 scripts/eval-skills.py --output analysis/validation/skill-evals.json
+
 agents:
 	bash scripts/validate-agent-entrypoints.sh

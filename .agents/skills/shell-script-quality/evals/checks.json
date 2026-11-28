@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "skill_name": "shell-script-quality",
+  "timeout_seconds": 30,
+  "checks": [
+    {
+      "id": "frontmatter-required",
+      "kind": "frontmatter",
+      "required_fields": ["name", "description", "version"]
+    },
+    {
+      "id": "reference-files-exist",
+      "kind": "files_exist",
+      "paths": ["SHELLCHECK.md", "BATS.md", "PATTERNS.md", "CI-CD.md", "CONFIG.md", "TROUBLESHOOTING.md", "README.md"]
+    },
+    {
+      "id": "toolchain-documented",
+      "kind": "required_patterns",
+      "patterns": ["shellcheck", "BATS"]
+    },
+    {
+      "id": "documented-commands-exist",
+      "kind": "commands_exist",
+      "commands": ["find scripts -name \"*.sh\" -exec shellcheck {} +", "shellcheck -x script.sh"]
+    },
+    {
+      "id": "eval-manifest-valid",
+      "kind": "eval_manifest_valid"
+    }
+  ]
+}

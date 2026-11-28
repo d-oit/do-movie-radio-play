@@ -15,7 +15,7 @@ Use when implementing or debugging the VAD stage of the audio pipeline. Applies 
 - **Hangover**: Post-speech frames appended to avoid clipping consonant endings
 - **Spectral engine**: entropy/flatness/centroid-informed classification for music/noise discrimination
 
-### Constants (from config.rs)
+### Constants (from `crates/movie-radio-types/src/config.rs`)
 | Parameter | Default | Purpose |
 |-----------|---------|---------|
 | `sample_rate_hz` | 16000 | Standard audio processing rate |

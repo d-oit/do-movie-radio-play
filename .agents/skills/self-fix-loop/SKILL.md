@@ -105,9 +105,9 @@ Phase 6: RETRY LOOP
 | TypeScript/JS errors | `code-quality` |
 | Markdown issues | `markdownlint` |
 | Security warnings | `security-code-auditor` |
-| Link/reference errors | `validate-links.sh` |
-| Skill format issues | `validate-skill-format.sh` |
-| Unknown errors | `web-search-researcher` + `do-web-doc-resolver` |
+| Link/reference errors | `scripts/validate-skills.sh` |
+| Skill format issues | `scripts/eval-skills.py` |
+| Unknown errors | `web-search-researcher` |
 
 ## Swarm Agent Coordination
 
@@ -169,6 +169,5 @@ Loop succeeds when:
 
 ## See Also
 
-- `git-github-workflow/SKILL.md` - Full git workflow
-- `atomic-commit/SKILL.md` - Atomic commit pattern
-- `web-search-researcher/SKILL.md` - Web research skill
+- `.agents/skills/atomic-commit/SKILL.md` - Atomic commit pattern
+- `.agents/skills/web-search-researcher/SKILL.md` - Web research skill

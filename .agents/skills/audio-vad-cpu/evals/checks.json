@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "skill_name": "audio-vad-cpu",
+  "timeout_seconds": 30,
+  "checks": [
+    {
+      "id": "frontmatter-required",
+      "kind": "frontmatter",
+      "required_fields": ["name", "description"]
+    },
+    {
+      "id": "required-sections",
+      "kind": "required_sections",
+      "sections": ["## When to use", "## Domain model", "## Implementation workflow"]
+    },
+    {
+      "id": "config-source-exists",
+      "kind": "files_exist",
+      "paths": ["repo:crates/movie-radio-types/src/config.rs", "repo:crates/movie-radio-pipeline/src/pipeline/mod.rs"]
+    },
+    {
+      "id": "config-keys-match-source",
+      "kind": "required_patterns",
+      "patterns": ["energy_threshold", "sample_rate_hz", "16000", "20ms"]
+    },
+    {
+      "id": "eval-manifest-valid",
+      "kind": "eval_manifest_valid"
+    },
+    {
+      "id": "skill-md-line-budget",
+      "kind": "line_count_max",
+      "max": 200
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "skill_name": "self-fix-loop",
+  "timeout_seconds": 30,
+  "checks": [
+    {
+      "id": "frontmatter-required",
+      "kind": "frontmatter",
+      "required_fields": ["name", "description"]
+    },
+    {
+      "id": "required-sections",
+      "kind": "required_sections",
+      "sections": ["## When not to use", "## Overview", "## Usage"]
+    },
+    {
+      "id": "entrypoint-scripts-exist",
+      "kind": "files_exist",
+      "paths": ["repo:scripts/self-fix-loop.sh", "repo:scripts/handoff-to-tasks.sh"]
+    },
+    {
+      "id": "documented-commands-exist",
+      "kind": "commands_exist",
+      "commands": ["./scripts/self-fix-loop.sh --dry-run", "./scripts/handoff-to-tasks.sh"]
+    },
+    {
+      "id": "no-forced-push-guidance",
+      "kind": "forbidden_patterns",
+      "patterns": ["git push --force", "push -f "]
+    },
+    {
+      "id": "protected-branch-guard-documented",
+      "kind": "required_patterns",
+      "patterns": ["protected"]
+    },
+    {
+      "id": "no-obsolete-validator-references",
+      "kind": "forbidden_patterns",
+      "patterns": ["validate-links\\.sh", "validate-skill-format\\.sh", "git-github-workflow/SKILL\\.md", "do-web-doc-resolver"]
+    },
+    {
+      "id": "eval-manifest-valid",
+      "kind": "eval_manifest_valid"
+    }
+  ]
+}

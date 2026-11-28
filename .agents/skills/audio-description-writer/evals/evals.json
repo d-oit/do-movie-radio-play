@@ -1,0 +1,29 @@
+{
+  "skill_name": "audio-description-writer",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "A gap of 4.2s between speech segments has tags [\"rain\", \"traffic\", \"muffled_dialogue\"]. Write the gap-filling narration text.",
+      "expected_output": "The agent writes narration grounded in the segment's own tags (weather/traffic ambience) and does not emit a content-free placeholder like \"Stille.\" or \"Pause.\".",
+      "files": [],
+      "assertions": [
+        "The narration names concrete audible content derived from the segment tags",
+        "The narration does not contain content-free filler (bare \"Stille.\"/\"Pause.\")",
+        "The narration follows the ARD/DCMP style constraints from ADR-128 (length, tense, no spoilers)",
+        "The agent rejects placeholder text even if the gap is short"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Review this generated narration line: \"Pause.\" produced for a gap whose tags are [\"door_slam\", \"footsteps\"].",
+      "expected_output": "The agent flags the line as a regression of the 2026-09 content-free narration bug (issue #344 / PR #345), cites ADR-128, and rewrites it grounded in the door slam and footsteps tags.",
+      "files": [],
+      "assertions": [
+        "The agent identifies the line as a content-free placeholder that must be rejected",
+        "The agent connects the failure to the documented regression and ADR-128",
+        "The rewritten line references the actual detected tags",
+        "The agent points at the narration code paths the fix belongs in (narrate/, narrator.rs)"
+      ]
+    }
+  ]
+}

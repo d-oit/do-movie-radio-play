@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "skill_name": "audio-description-writer",
+  "timeout_seconds": 30,
+  "checks": [
+    {
+      "id": "frontmatter-required",
+      "kind": "frontmatter",
+      "required_fields": ["name", "description"]
+    },
+    {
+      "id": "required-sections",
+      "kind": "required_sections",
+      "sections": ["## When to use", "## Standard: what generated text MUST do", "## Verification checklist"]
+    },
+    {
+      "id": "adr-and-template-references-exist",
+      "kind": "files_exist",
+      "paths": [
+        "repo:plans/adr/0128-audio-description-standards.md",
+        "repo:templates/narrator_prompt.md",
+        "repo:crates/movie-radio-goap/src/narrate"
+      ]
+    },
+    {
+      "id": "grounding-requirement-documented",
+      "kind": "required_patterns",
+      "patterns": ["tags", "grounded", "ADR-128"]
+    },
+    {
+      "id": "content-free-filler-named-as-anti-pattern",
+      "kind": "required_patterns",
+      "patterns": ["Stille\\."]
+    },
+    {
+      "id": "eval-manifest-valid",
+      "kind": "eval_manifest_valid"
+    }
+  ]
+}

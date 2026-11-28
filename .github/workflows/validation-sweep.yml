@@ -147,6 +147,16 @@ jobs:
             --holdout-tier C \
             --output-json analysis/validation/radio-play-readiness-report.json \
             --output-md analysis/learnings/latest-radio-play-readiness-report.md
+      - name: Full-catalog skill evaluations (opt-in model evals included)
+        run: |
+          python3 scripts/eval-skills.py \
+            --include-model-evals \
+            --output analysis/validation/skill-evals-full.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: skill-evals-full
+          path: analysis/validation/skill-evals-full.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:

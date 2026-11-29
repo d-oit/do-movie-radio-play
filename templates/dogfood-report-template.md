@@ -11,9 +11,9 @@
 
 ## Issues Found
 
-| # | Severity | Area | Description | Repro steps | Evidence |
-|---|----------|------|-------------|-------------|----------|
-| 1 | Critical | <area> | <behavior observed> | <steps> | <screenshot/console log> |
+| # | Severity | Area   | Description         | Repro steps | Evidence   |
+|---|----------|--------|---------------------|-------------|------------|
+| 1 | Critical | <area> | <behavior observed> | <steps>     | <evidence> |
 
 Severity scale: Critical (data loss, blocked flow), High (broken feature, no workaround), Medium (workaround exists, UX harm), Low (cosmetic).
 

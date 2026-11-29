@@ -306,6 +306,12 @@ pub enum Commands {
         /// Mastering profile for the deliverable (ebu_r128, podcast, radio, atsc_a85).
         #[arg(long)]
         mastering_profile: Option<String>,
+        /// Safety margin (ms) around derived speech-to-text cues (default 800; env MRPLAY_DERIVED_CUE_PAD_MS).
+        #[arg(long)]
+        derived_cue_pad_ms: Option<u64>,
+        /// Min VAD evidence for a derived cue (default 0.1; env MRPLAY_DERIVED_CUE_EVIDENCE_FLOOR).
+        #[arg(long)]
+        derived_cue_evidence_floor: Option<f32>,
     },
     /// Preview a WAV file by streaming to system audio output.
     /// Useful for quick QA without writing intermediate files.
@@ -406,6 +412,12 @@ pub enum Commands {
         /// Mastering profile for the deliverable (ebu_r128, podcast, radio, atsc_a85).
         #[arg(long)]
         mastering_profile: Option<String>,
+        /// Safety margin (ms) around derived speech-to-text cues (default 800; env MRPLAY_DERIVED_CUE_PAD_MS).
+        #[arg(long)]
+        derived_cue_pad_ms: Option<u64>,
+        /// Min VAD evidence for a derived cue (default 0.1; env MRPLAY_DERIVED_CUE_EVIDENCE_FLOOR).
+        #[arg(long)]
+        derived_cue_evidence_floor: Option<f32>,
     },
     /// Inspect, validate and re-generate the manifest for a production run directory.
     Report {

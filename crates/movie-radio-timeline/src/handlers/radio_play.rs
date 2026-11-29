@@ -26,6 +26,8 @@ pub struct RadioPlayOptions {
     pub vad_engine: Option<String>,
     pub no_auto_cues: bool,
     pub mastering_profile: Option<String>,
+    pub derived_cue_pad_ms: Option<u64>,
+    pub derived_cue_evidence_floor: Option<f32>,
 }
 
 fn default_vad_engine(
@@ -50,6 +52,17 @@ pub fn handle_radio_play(movie: PathBuf, opts: RadioPlayOptions) -> Result<()> {
     if opts.analyze_only {
         ctx.subtitles_path = opts.subtitles;
     } else {
+        let tuning = super::cues::resolve_cue_tuning(
+            opts.derived_cue_pad_ms,
+            opts.derived_cue_evidence_floor,
+        )?;
+        info!(
+            pad_ms = tuning.pad_ms,
+            evidence_floor = tuning.evidence_floor,
+            "derived-cue tuning"
+        );
+        ctx.derived_cue_pad_ms = tuning.pad_ms;
+        ctx.derived_cue_evidence_floor = tuning.evidence_floor;
         let cache = ctx.output_path.with_extension("cues.srt");
         let found = super::cues::resolve_cues(
             &ctx.movie_path,
@@ -57,6 +70,7 @@ pub fn handle_radio_play(movie: PathBuf, opts: RadioPlayOptions) -> Result<()> {
             opts.language.as_deref(),
             &cache,
             !opts.no_auto_cues,
+            tuning.evidence_floor,
         );
         ctx.subtitles_derived = found.as_ref().is_some_and(|c| c.derived);
         ctx.subtitles_path = found.map(|c| c.path);

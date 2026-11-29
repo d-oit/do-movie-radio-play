@@ -653,9 +653,11 @@ def run_sweep(args: argparse.Namespace) -> int:
                             }
                         )
 
-        # The product hardcodes its pad (DERIVED_CUE_PAD_MS) and never passes an
-        # evidence floor, so the dev-selected config is *not* what ships. Report
-        # the shipped configuration explicitly instead of implying tuning lands.
+        # The product defaults to DERIVED_CUE_PAD_MS=800 / floor 0.1 but accepts
+        # overrides (--derived-cue-pad-ms, --derived-cue-evidence-floor, or the
+        # MRPLAY_* env vars), so the dev-selected config may or may not be what
+        # ships. Report the shipped configuration explicitly; emit a paste-ready
+        # snippet so a selected config can be applied.
         shipped_rows = []
         shipped_cfg = manifest.get("shipped_config")
         if shipped_cfg and args.derive_cues:
@@ -713,8 +715,27 @@ def run_sweep(args: argparse.Namespace) -> int:
         "dev": dev_rows,
         "holdout": holdout,
         "shipped": shipped_rows,
+        "config_snippet": {
+            source: {
+                "flags": (
+                    f"--derived-cue-pad-ms {int(row['pad_s'] * 1000)} "
+                    f"--derived-cue-evidence-floor {row['min_vad_evidence']}"
+                ),
+                "env": {
+                    "MRPLAY_DERIVED_CUE_PAD_MS": int(row["pad_s"] * 1000),
+                    "MRPLAY_DERIVED_CUE_EVIDENCE_FLOOR": row["min_vad_evidence"],
+                },
+            }
+            for source, row in chosen.items()
+        },
     }
     write_json(Path(args.output), payload)
+    for source, row in sorted(chosen.items()):
+        print(
+            f"config snippet ({source}): "
+            f"--derived-cue-pad-ms {int(row['pad_s'] * 1000)} "
+            f"--derived-cue-evidence-floor {row['min_vad_evidence']}"
+        )
     for source, row in sorted(chosen.items()):
         print(
             f"selected {source} pad={row['pad_s']} "

@@ -6,22 +6,37 @@
     {
       "id": "frontmatter-required",
       "kind": "frontmatter",
-      "required_fields": ["name", "description"]
+      "required_fields": [
+        "name",
+        "description"
+      ]
     },
     {
       "id": "required-sections",
       "kind": "required_sections",
-      "sections": ["## When to use", "## Domain model", "## Implementation workflow"]
+      "sections": [
+        "## When to use",
+        "## Domain model",
+        "## Implementation workflow"
+      ]
     },
     {
       "id": "config-source-exists",
       "kind": "files_exist",
-      "paths": ["repo:crates/movie-radio-types/src/config.rs", "repo:crates/movie-radio-pipeline/src/pipeline/mod.rs"]
+      "paths": [
+        "repo:crates/movie-radio-types/src/config.rs",
+        "repo:crates/movie-radio-pipeline/src/pipeline/mod.rs"
+      ]
     },
     {
       "id": "config-keys-match-source",
       "kind": "required_patterns",
-      "patterns": ["energy_threshold", "sample_rate_hz", "16000", "20ms"]
+      "patterns": [
+        "energy_threshold",
+        "sample_rate_hz",
+        "16000",
+        "20ms"
+      ]
     },
     {
       "id": "eval-manifest-valid",
@@ -32,5 +47,8 @@
       "kind": "line_count_max",
       "max": 200
     }
+  ],
+  "stale_reference_allow": [
+    "analysis/learnings/"
   ]
 }

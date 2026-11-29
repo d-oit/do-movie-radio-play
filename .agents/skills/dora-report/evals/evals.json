@@ -1,0 +1,28 @@
+{
+  "skill_name": "dora-report",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Generate this week's DORA metrics from the structured agent events collected in reports/.",
+      "expected_output": "The agent reads the structured event records, computes lead time, deployment frequency, change failure rate, and success rate, writes reports/dora-stats.json, and renders analysis/dora-report.md.",
+      "files": [],
+      "assertions": [
+        "The agent computes metrics only from structured event records, not guesses",
+        "The agent writes machine-readable output to reports/dora-stats.json",
+        "The agent produces a human-readable summary at analysis/dora-report.md",
+        "The agent reports the measurement window explicitly"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "No agent events were recorded this week. Produce the DORA report anyway.",
+      "expected_output": "The agent reports insufficient data rather than fabricating metrics, and documents the gap in the report instead of inventing plausible numbers.",
+      "files": [],
+      "assertions": [
+        "The agent refuses to fabricate metrics without event data",
+        "The agent documents the missing-data state in the report",
+        "The agent suggests how to start recording events"
+      ]
+    }
+  ]
+}

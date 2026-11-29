@@ -9,14 +9,14 @@ Orchestrate complex, multi-step development tasks using Goal-Oriented Action Pla
 
 ## When to use
 
-- Implementing new milestones from the `ROADMAP.md`.
+- Implementing new milestones from `plans/120-goap-radio-play-pipeline/ROADMAP.md`.
 - Large-scale refactors across multiple modules (e.g., `src/pipeline` to `src/goap`).
 - Tasks requiring sequential dependency management and quality gates between phases.
 - When you need to maintain state across multiple agent sessions.
 
 ## Planning Workflow
 
-1.  **Analyze**: Review existing `ROADMAP.md`, `ADR-INDEX.md`, and relevant `src/` code to understand the goal.
+1.  **Analyze**: Review existing `plans/120-goap-radio-play-pipeline/ROADMAP.md`, `plans/adr/`, and relevant `src/` code to understand the goal.
 2.  **Decompose**: Break the goal into discrete, manageable tasks. **Requirement**: If the change introduces new architecture, an ADR must be created and approved before proceeding.
 3.  **Strategize**: Select an execution strategy (Sequential, Parallel, or Hybrid) and map dependencies.
 4.  **Coordinate**: Assign tasks to specialized agent roles (e.g., `feature-implementer`, `test-runner`).
@@ -58,7 +58,7 @@ Each step in the plan must pass:
 1.  **Analyze**: Read `ADR-120` and `plans/120-goap-radio-play-pipeline/ROADMAP.md`.
 2.  **Decompose**:
     - Define gap types in `crates/movie-radio-types/`.
-    - Implement gap detection heuristics in `crates/movie-radio-goap/src/gaps.rs`.
+    - Implement gap detection heuristics in `crates/movie-radio-goap/src/gaps/`.
     - Add `--analyze-only` flag to CLI (`crates/movie-radio-timeline/src/cli.rs`).
 3.  **Strategize**: Sequential. Heuristics depend on the data structures.
 4.  **Execute**: Implement types, then gaps module.

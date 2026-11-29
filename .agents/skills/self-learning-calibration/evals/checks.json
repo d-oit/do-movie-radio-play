@@ -6,26 +6,43 @@
     {
       "id": "frontmatter-required",
       "kind": "frontmatter",
-      "required_fields": ["name", "description"]
+      "required_fields": [
+        "name",
+        "description"
+      ]
     },
     {
       "id": "required-sections",
       "kind": "required_sections",
-      "sections": ["## When to use", "## Domain model", "## Implementation workflow"]
+      "sections": [
+        "## When to use",
+        "## Domain model",
+        "## Implementation workflow"
+      ]
     },
     {
       "id": "source-references-exist",
       "kind": "files_exist",
-      "paths": ["repo:crates/movie-radio-learning/src/profiles.rs", "repo:crates/movie-radio-learning/src/calibrator.rs"]
+      "paths": [
+        "repo:crates/movie-radio-learning/src/profiles.rs",
+        "repo:crates/movie-radio-learning/src/calibrator.rs"
+      ]
     },
     {
       "id": "calibration-flow-documented",
       "kind": "required_patterns",
-      "patterns": ["CorrectionRecord", "run_calibration", "corrections/"]
+      "patterns": [
+        "CorrectionRecord",
+        "run_calibration",
+        "corrections/"
+      ]
     },
     {
       "id": "eval-manifest-valid",
       "kind": "eval_manifest_valid"
     }
+  ],
+  "stale_reference_allow": [
+    "analysis/learnings/"
   ]
 }

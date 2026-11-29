@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "skill_name": "dora-report",
+  "timeout_seconds": 30,
+  "stale_reference_allow": [
+    "reports/",
+    "analysis/"
+  ],
+  "checks": [
+    {
+      "id": "frontmatter-required",
+      "kind": "frontmatter",
+      "required_fields": ["name", "description"]
+    },
+    {
+      "id": "eval-manifest-valid",
+      "kind": "eval_manifest_valid"
+    }
+  ]
+}

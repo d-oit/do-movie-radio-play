@@ -18,6 +18,9 @@ Check kinds (all deterministic):
   line_count_max       SKILL.md stays within a line budget
   model_eval           opt-in model-dependent eval (skipped unless --include-model-evals)
 
+Manifests may declare "stale_reference_allow": [path prefixes] for runtime
+output paths that legitimately do not exist in the repository yet.
+
 Usage:
   python3 scripts/eval-skills.py                  # all manifests + universal validation
   python3 scripts/eval-skills.py --skill atomic-commit
@@ -97,7 +100,15 @@ def resolve_manifest_path(skill_dir: Path, raw: str) -> Path | None:
     return candidate if candidate.exists() else None
 
 
-def universal_checks(skill_dir: Path) -> list[CheckResult]:
+def is_allowed_missing(token: str, allow: list[str]) -> bool:
+    """True when token matches an allow entry exactly or by directory prefix."""
+    for entry in allow:
+        if token == entry or token.startswith(entry.rstrip("/") + "/"):
+            return True
+    return False
+
+
+def universal_checks(skill_dir: Path, allow_missing: list[str] | None = None) -> list[CheckResult]:
     """Structure/metadata validation applied to every skill directory."""
     results: list[CheckResult] = []
     md = skill_md_path(skill_dir)
@@ -132,6 +143,8 @@ def universal_checks(skill_dir: Path) -> list[CheckResult]:
             continue
         seen.add(token)
         if (REPO_ROOT / token).exists() or (md.parent / token).exists():
+            continue
+        if allow_missing and is_allowed_missing(token, allow_missing):
             continue
         results.append(CheckResult("stale-references", "stale_reference", "warn", f"referenced repo path does not exist: {token}", str(md)))
 
@@ -321,9 +334,10 @@ def load_manifest(skill_dir: Path) -> dict | None:
 
 def evaluate_skill(skill_dir: Path, include_model_evals: bool, strict_warnings: bool) -> dict:
     skill_name = skill_dir.name
-    results = universal_checks(skill_dir)
     manifest = load_manifest(skill_dir)
     manifest_meta: dict = {}
+    allow_missing = manifest.get("stale_reference_allow", []) if isinstance(manifest, dict) else []
+    results = universal_checks(skill_dir, allow_missing)
 
     if manifest is None:
         results.append(CheckResult("eval-manifest", "eval_manifest", "skip", "no evals/checks.json manifest (deterministic evals not declared)", str(skill_dir)))

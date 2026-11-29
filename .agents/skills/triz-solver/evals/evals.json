@@ -1,0 +1,28 @@
+{
+  "skill_name": "triz-solver",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Narration quality requires LLM context, but CI must run offline with no model calls. Resolve this contradiction with TRIZ.",
+      "expected_output": "The agent applies TRIZ principles (e.g. segmentation, prior action, self-service) to propose a solution such as deterministic template-based narration for CI and LLM narration only at production runtime, and records outcomes under analysis/triz/.",
+      "files": [],
+      "assertions": [
+        "The agent separates the offline CI requirement from the runtime quality requirement",
+        "The agent maps the contradiction to at least two inventive principles",
+        "The proposed solution keeps CI free of model API calls",
+        "The agent records the outcome under analysis/triz/"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Pick between adding a second detection engine and tuning the existing one to solve missed short utterances.",
+      "expected_output": "The agent frames it as a system-vs-simplicity trade-off, evaluates both options against TRIZ principles and repo reality (deterministic, offline, profile-driven), and recommends one with rationale.",
+      "files": [],
+      "assertions": [
+        "The agent evaluates both options against the repository's deterministic/offline constraints",
+        "The agent references relevant inventive principles rather than only pros/cons",
+        "The agent commits to one recommendation with explicit rationale"
+      ]
+    }
+  ]
+}

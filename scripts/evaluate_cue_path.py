@@ -727,10 +727,13 @@ def run_sweep(args: argparse.Namespace) -> int:
                 },
             }
             for source, row in chosen.items()
+            if row["min_vad_evidence"] is not None
         },
     }
     write_json(Path(args.output), payload)
     for source, row in sorted(chosen.items()):
+        if row["min_vad_evidence"] is None:
+            continue
         print(
             f"config snippet ({source}): "
             f"--derived-cue-pad-ms {int(row['pad_s'] * 1000)} "

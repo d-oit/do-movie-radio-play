@@ -43,20 +43,20 @@ pub(crate) fn resolve_cue_tuning(
     flag_evidence_floor: Option<f32>,
 ) -> anyhow::Result<CueTuning> {
     let defaults = CueTuning::default();
-    let env_pad_ms = env_parse::<u64>(ENV_PAD_MS)?;
-    let env_evidence_floor = env_parse::<f32>(ENV_EVIDENCE_FLOOR)?;
-    let pad_ms = match flag_pad_ms.or(env_pad_ms) {
-        Some(v) if v <= MAX_DERIVED_CUE_PAD_MS => v,
-        Some(v) => {
-            anyhow::bail!("derived cue pad {v} ms is out of range 0..={MAX_DERIVED_CUE_PAD_MS}")
-        }
-        None => defaults.pad_ms,
+    let pad_ms = match flag_pad_ms {
+        Some(v) => v,
+        None => env_parse::<u64>(ENV_PAD_MS)?.unwrap_or(defaults.pad_ms),
     };
-    let evidence_floor = match flag_evidence_floor.or(env_evidence_floor) {
-        Some(v) if (0.0..=1.0).contains(&v) => v,
-        Some(v) => anyhow::bail!("derived cue evidence floor {v} is out of range 0.0..=1.0"),
-        None => defaults.evidence_floor,
+    if pad_ms > MAX_DERIVED_CUE_PAD_MS {
+        anyhow::bail!("derived cue pad {pad_ms} ms is out of range 0..={MAX_DERIVED_CUE_PAD_MS}");
+    }
+    let evidence_floor = match flag_evidence_floor {
+        Some(v) => v,
+        None => env_parse::<f32>(ENV_EVIDENCE_FLOOR)?.unwrap_or(defaults.evidence_floor),
     };
+    if !(0.0..=1.0).contains(&evidence_floor) {
+        anyhow::bail!("derived cue evidence floor {evidence_floor} is out of range 0.0..=1.0");
+    }
     Ok(CueTuning {
         pad_ms,
         evidence_floor,
@@ -70,6 +70,7 @@ where
 {
     std::env::var(name)
         .ok()
+        .filter(|raw| !raw.trim().is_empty())
         .map(|raw| {
             raw.parse::<T>()
                 .map_err(|e| anyhow::anyhow!("{name}: not a valid value: {e}"))
@@ -176,7 +177,9 @@ pub(crate) fn resolve_cues(
         info!("using embedded subtitle track as dialogue cues");
         return exact(cache.to_path_buf());
     }
-    let stt = cache.with_extension("stt.srt");
+    // Key the derived-cue cache on the evidence floor so reruns with a
+    // different floor re-derive instead of silently reusing stale cues.
+    let stt = cache.with_extension(format!("stt-{evidence_floor}.srt"));
     if has_cues(&stt) {
         info!(path = %stt.display(), "reusing speech-to-text dialogue cues");
         return Some(Cues {
@@ -253,7 +256,7 @@ mod tests {
             exact_cues(cache.clone())
         );
         std::fs::remove_file(&cache).unwrap();
-        let stt = dir.path().join("film.cues.stt.srt");
+        let stt = dir.path().join("film.cues.stt-0.1.srt");
         std::fs::write(&stt, CUE).unwrap();
         assert_eq!(
             resolve_cues(&movie, None, None, &cache, true, 0.1),
@@ -281,6 +284,8 @@ mod tests {
 
     #[test]
     fn cue_tuning_flags_win_and_ranges_are_enforced() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::set_var("MRPLAY_DERIVED_CUE_PAD_MS", "nope");
         assert_eq!(
             resolve_cue_tuning(Some(1_500), Some(0.3)).unwrap(),
             CueTuning {
@@ -291,6 +296,20 @@ mod tests {
         assert!(resolve_cue_tuning(Some(4_001), None).is_err());
         assert!(resolve_cue_tuning(None, Some(1.5)).is_err());
         assert!(resolve_cue_tuning(None, Some(-0.1)).is_err());
+        std::env::remove_var("MRPLAY_DERIVED_CUE_PAD_MS");
+    }
+
+    #[test]
+    fn cue_tuning_env_empty_values_fall_back_to_defaults() {
+        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::set_var("MRPLAY_DERIVED_CUE_PAD_MS", "");
+        std::env::set_var("MRPLAY_DERIVED_CUE_EVIDENCE_FLOOR", "   ");
+        assert_eq!(
+            resolve_cue_tuning(None, None).unwrap(),
+            CueTuning::default()
+        );
+        std::env::remove_var("MRPLAY_DERIVED_CUE_PAD_MS");
+        std::env::remove_var("MRPLAY_DERIVED_CUE_EVIDENCE_FLOOR");
     }
 
     #[test]

@@ -54,6 +54,10 @@ pub struct ProduceOptions {
     pub no_learn: bool,
     /// Mastering profile for normalization and quality validation.
     pub mastering_profile: Option<String>,
+    /// Safety margin around derived (speech-to-text) dialogue cues.
+    pub derived_cue_pad_ms: Option<u64>,
+    /// Minimum VAD evidence a derived dialogue cue must carry.
+    pub derived_cue_evidence_floor: Option<f32>,
 }
 
 pub fn handle_produce(opts: ProduceOptions, cfg: &AppConfig) -> Result<()> {
@@ -385,6 +389,15 @@ fn build_context(
         info!(timeline = %timeline.display(), "using provided timeline");
         ctx.timeline = Some(movie_radio_io::json::read_timeline(timeline)?);
     }
+    let tuning =
+        super::cues::resolve_cue_tuning(opts.derived_cue_pad_ms, opts.derived_cue_evidence_floor)?;
+    tracing::info!(
+        pad_ms = tuning.pad_ms,
+        evidence_floor = tuning.evidence_floor,
+        "derived-cue tuning"
+    );
+    ctx.derived_cue_pad_ms = tuning.pad_ms;
+    ctx.derived_cue_evidence_floor = tuning.evidence_floor;
     let cache = run_dir.join("cues.srt");
     let cues = super::cues::resolve_cues(
         &ctx.movie_path,
@@ -392,6 +405,7 @@ fn build_context(
         opts.language.as_deref(),
         &cache,
         !opts.no_auto_cues,
+        tuning.evidence_floor,
     );
     ctx.subtitles_derived = cues.as_ref().is_some_and(|c| c.derived);
     ctx.subtitles_path = cues.map(|c| c.path);

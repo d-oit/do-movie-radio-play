@@ -170,6 +170,8 @@ fn dispatch_command(cmd: Commands) -> Result<()> {
             vad_engine,
             no_auto_cues,
             mastering_profile,
+            derived_cue_pad_ms,
+            derived_cue_evidence_floor,
         } => handlers::handle_radio_play(
             movie,
             handlers::RadioPlayOptions {
@@ -189,6 +191,8 @@ fn dispatch_command(cmd: Commands) -> Result<()> {
                 vad_engine,
                 no_auto_cues,
                 mastering_profile,
+                derived_cue_pad_ms,
+                derived_cue_evidence_floor,
             },
         ),
         Commands::Calibrate {
@@ -263,6 +267,8 @@ fn dispatch_command(cmd: Commands) -> Result<()> {
             no_auto_cues,
             no_learn,
             mastering_profile,
+            derived_cue_pad_ms,
+            derived_cue_evidence_floor,
         } => {
             let cfg = crate::app_config_loader::load_app_config(config)?;
             handlers::handle_produce(
@@ -279,6 +285,8 @@ fn dispatch_command(cmd: Commands) -> Result<()> {
                     no_auto_cues,
                     no_learn,
                     mastering_profile,
+                    derived_cue_pad_ms,
+                    derived_cue_evidence_floor,
                 },
                 &cfg,
             )

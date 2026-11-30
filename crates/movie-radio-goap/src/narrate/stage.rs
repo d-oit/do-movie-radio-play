@@ -41,7 +41,7 @@ pub async fn generate(
         )
         .await;
     }
-    if config.llm.enabled {
+    if config.llm.enabled || llm_credential_present(config) {
         return generate_llm(generator, config, timeline, gaps).await;
     }
     Ok(NarrationStageOutcome {
@@ -49,6 +49,21 @@ pub async fn generate(
         visual_report: None,
         llm_report: None,
     })
+}
+
+/// ADR-130 addendum: a run with a configured provider credential (ADR-131
+/// allowlist) opts into the structured LLM narration without a separate
+/// `narrator.llm.enabled` flag. Without a credential the deterministic
+/// template path stays the default, unchanged; on provider failure the
+/// labelled acoustic fallback still produces a complete deliverable.
+fn llm_credential_present(config: &NarratorConfig) -> bool {
+    match config.backend.as_str() {
+        "openrouter" => std::env::var(&config.openrouter.api_key_env)
+            .map(|key| !key.trim().is_empty())
+            .unwrap_or(false),
+        "ollama_local" => true,
+        _ => false,
+    }
 }
 
 async fn generate_visual(
@@ -157,4 +172,47 @@ fn labelled_fallback(
         };
     }
     Ok(scripts)
+}
+
+#[cfg(test)]
+mod stage_tests {
+    use super::*;
+    use movie_radio_types::NarratorOpenRouterConfig;
+
+    #[test]
+    fn openrouter_credential_presence_follows_env_var() {
+        let config = NarratorConfig {
+            backend: "openrouter".to_string(),
+            openrouter: NarratorOpenRouterConfig {
+                api_key_env: "STAGE_TEST_OPENROUTER_KEY".to_string(),
+                ..NarratorOpenRouterConfig::default()
+            },
+            ..NarratorConfig::default()
+        };
+
+        std::env::remove_var("STAGE_TEST_OPENROUTER_KEY");
+        assert!(!llm_credential_present(&config));
+
+        std::env::set_var("STAGE_TEST_OPENROUTER_KEY", "  ");
+        assert!(!llm_credential_present(&config));
+
+        std::env::set_var("STAGE_TEST_OPENROUTER_KEY", "sk-or-test");
+        assert!(llm_credential_present(&config));
+        std::env::remove_var("STAGE_TEST_OPENROUTER_KEY");
+    }
+
+    #[test]
+    fn ollama_local_needs_no_key_and_unknown_backend_is_never_auto_enabled() {
+        let config = NarratorConfig {
+            backend: "ollama_local".to_string(),
+            ..NarratorConfig::default()
+        };
+        assert!(llm_credential_present(&config));
+
+        let unknown = NarratorConfig {
+            backend: "mystery".to_string(),
+            ..NarratorConfig::default()
+        };
+        assert!(!llm_credential_present(&unknown));
+    }
 }

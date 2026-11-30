@@ -192,8 +192,11 @@ fn write_run_metadata(
         if let Some(provider) = &voice.providers.elevenlabs {
             tts_models.insert("elevenlabs".to_string(), provider.model.clone());
         }
-        if let Some(provider) = &voice.providers.openai {
-            tts_models.insert("openai".to_string(), provider.model.clone());
+        if let Some(provider) = &voice.providers.openai_compatible_sidecar {
+            tts_models.insert(
+                "openai_compatible_sidecar".to_string(),
+                provider.model.clone(),
+            );
         }
         if let Some(provider) = &voice.providers.kokoro {
             tts_models.insert(

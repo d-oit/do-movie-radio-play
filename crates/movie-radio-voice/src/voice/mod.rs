@@ -20,7 +20,7 @@ pub mod elevenlabs;
 pub mod emotion;
 pub mod kokoro;
 pub mod modal;
-pub mod openai;
+pub mod openai_compatible_sidecar;
 #[cfg(feature = "orpheus")]
 pub mod orpheus;
 #[cfg(feature = "qwen3")]
@@ -231,10 +231,10 @@ impl SynthesisOrchestrator {
                 Box::new(modal::ModalTtsProvider::new(c)),
             );
         }
-        if let Some(c) = config.providers.openai {
+        if let Some(c) = config.providers.openai_compatible_sidecar {
             providers.insert(
-                "openai".to_string(),
-                Box::new(openai::OpenAiTtsProvider::new(c)),
+                "openai_compatible_sidecar".to_string(),
+                Box::new(openai_compatible_sidecar::OpenAiTtsProvider::new(c)),
             );
         }
         if let Some(c) = config.providers.audio_cpp {

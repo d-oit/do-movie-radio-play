@@ -369,12 +369,12 @@ def main() -> int:
     )
     parser.add_argument(
         "--legacy-config",
-        default="config/profiles/legacy-optimized.json",
+        default="plans/research/profiles/legacy-optimized.json",
         help="Base legacy config",
     )
     parser.add_argument(
         "--modern-config",
-        default="config/profiles/modern-optimized.json",
+        default="plans/research/profiles/modern-optimized.json",
         help="Base modern config",
     )
     parser.add_argument(

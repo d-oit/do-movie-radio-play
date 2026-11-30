@@ -62,12 +62,12 @@ def main() -> int:
     )
     parser.add_argument(
         "--modern-output",
-        default="config/profiles/modern-optimized.json",
+        default="plans/research/profiles/modern-optimized.json",
         help="Output profile path for modern content",
     )
     parser.add_argument(
         "--legacy-output",
-        default="config/profiles/legacy-optimized.json",
+        default="plans/research/profiles/legacy-optimized.json",
         help="Output profile path for legacy content",
     )
     args = parser.parse_args()

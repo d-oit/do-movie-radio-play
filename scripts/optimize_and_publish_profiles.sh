@@ -29,8 +29,8 @@ fi
 echo "[3/4] Generating optimized profiles..."
 python3 scripts/generate_optimized_profiles.py \
   --sweep-report "$report_path" \
-  --modern-output config/profiles/modern-optimized.json \
-  --legacy-output config/profiles/legacy-optimized.json
+  --modern-output plans/research/profiles/modern-optimized.json \
+  --legacy-output plans/research/profiles/legacy-optimized.json
 
 echo "[4/4] Writing compact changelog note..."
 SWEEP_REPORT_PATH="$report_path" python3 - <<'PY'

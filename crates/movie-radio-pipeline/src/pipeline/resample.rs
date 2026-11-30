@@ -1,6 +1,13 @@
 use anyhow::Result;
 
 #[cfg(feature = "high-quality-resample")]
+use rubato::{
+    Async, FixedAsync, Resampler, SincInterpolationParameters, SincInterpolationType, WindowFunction,
+};
+#[cfg(feature = "high-quality-resample")]
+use rubato::audioadapter_buffers::owned::InterleavedOwned;
+
+#[cfg(feature = "high-quality-resample")]
 pub fn resample(input: &[f32], src_rate: u32, dst_rate: u32) -> Result<Vec<f32>> {
     use anyhow::Context;
     use rubato::audioadapter::Adapter;
@@ -275,5 +282,93 @@ mod tests {
             "sinc output identical to linear interpolation (max diff {max_diff})"
         );
         assert!(sinc.iter().all(|s| s.is_finite()));
+    }
+
+}
+
+/// Stateful incremental sinc resampler for `high-quality-resample` builds.
+///
+/// Wraps a persistent rubato sinc resampler so long-film decode can stream
+/// packet-sized chunks through the same kernel [`resample`] uses, instead of
+/// resampling the whole track in one call. Output is chunk-split invariant:
+/// the sinc window slides over one continuous input history.
+#[cfg(feature = "high-quality-resample")]
+pub struct StreamingResampler {
+    inner: Async<f32>,
+    chunk_size: usize,
+    input_buffer: Vec<f32>,
+}
+
+/// Flush iterations when draining the kernel delay after the last input
+/// chunk. The sinc half-window delay is far shorter than one chunk, so a
+/// single silence chunk already flushes it.
+#[cfg(feature = "high-quality-resample")]
+const MAX_FLUSH_CHUNKS: usize = 4;
+
+#[cfg(feature = "high-quality-resample")]
+impl StreamingResampler {
+    /// Bounded per-chunk working block for the wrapped sinc kernel.
+    const CHUNK_SIZE: usize = 4096;
+
+    pub fn new(src_rate: u32, dst_rate: u32) -> Self {
+        let ratio = dst_rate as f64 / src_rate as f64;
+        let params = SincInterpolationParameters {
+            sinc_len: 256,
+            f_cutoff: Some(0.95),
+            interpolation: SincInterpolationType::Linear,
+            oversampling_factor: 256,
+            window: WindowFunction::Blackman2,
+        };
+        let inner = Async::<f32>::new_sinc(ratio, 1.0, &params, Self::CHUNK_SIZE, 1, FixedAsync::Input)
+            .unwrap_or_else(|error| {
+                panic!("failed to initialize sinc streaming resampler: {error}")
+            });
+        Self {
+            inner,
+            chunk_size: Self::CHUNK_SIZE,
+            input_buffer: Vec::new(),
+        }
+    }
+
+    /// Buffers input and resamples every full kernel chunk it completes.
+    pub fn push(&mut self, input: &[f32]) -> Vec<f32> {
+        self.input_buffer.extend_from_slice(input);
+        let mut out = Vec::new();
+        while self.input_buffer.len() >= self.chunk_size {
+            let chunk: Vec<f32> = self.input_buffer.drain(..self.chunk_size).collect();
+            out.extend(self.process_chunk(chunk));
+        }
+        out
+    }
+
+    /// Resamples the final partial chunk and drains the kernel delay.
+    pub fn finish(&mut self) -> Vec<f32> {
+        let mut out = Vec::new();
+        if !self.input_buffer.is_empty() {
+            let chunk = std::mem::take(&mut self.input_buffer);
+            out.extend(self.process_chunk(chunk));
+        }
+        for _ in 0..MAX_FLUSH_CHUNKS {
+            let silence = vec![0.0_f32; self.chunk_size];
+            out.extend(self.process_chunk(silence));
+        }
+        out
+    }
+
+    fn process_chunk(&mut self, chunk: Vec<f32>) -> Vec<f32> {
+        let adapter = match InterleavedOwned::<f32>::new_from(chunk, 1, self.chunk_size) {
+            Ok(adapter) => adapter,
+            Err(error) => {
+                tracing::warn!(error = %error, "sinc streaming resample input buffer failed");
+                return Vec::new();
+            }
+        };
+        match self.inner.process(&adapter, None) {
+            Ok(result) => result.take_data(),
+            Err(error) => {
+                tracing::warn!(error = %error, "sinc streaming resample chunk failed");
+                Vec::new()
+            }
+        }
     }
 }

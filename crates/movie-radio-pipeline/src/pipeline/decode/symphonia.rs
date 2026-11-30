@@ -55,7 +55,6 @@ fn open_stream(path: &Path, extension: Option<&str>) -> Result<SymphoniaStream> 
 /// Decodes in packets and hands resampled mono chunks to `callback`, never
 /// holding the whole decoded track. Output matches [`decode_via_symphonia`]
 /// sample for sample, including the chunk split.
-#[cfg(not(feature = "high-quality-resample"))]
 pub fn stream_via_symphonia_chunks<F>(
     path: &Path,
     extension: Option<&str>,

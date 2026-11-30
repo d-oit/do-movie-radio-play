@@ -1,11 +1,12 @@
 use anyhow::Result;
 
 #[cfg(feature = "high-quality-resample")]
-use rubato::{
-    Async, FixedAsync, Resampler, SincInterpolationParameters, SincInterpolationType, WindowFunction,
-};
-#[cfg(feature = "high-quality-resample")]
 use rubato::audioadapter_buffers::owned::InterleavedOwned;
+#[cfg(feature = "high-quality-resample")]
+use rubato::{
+    Async, FixedAsync, Resampler, SincInterpolationParameters, SincInterpolationType,
+    WindowFunction,
+};
 
 #[cfg(feature = "high-quality-resample")]
 pub fn resample(input: &[f32], src_rate: u32, dst_rate: u32) -> Result<Vec<f32>> {
@@ -283,7 +284,6 @@ mod tests {
         );
         assert!(sinc.iter().all(|s| s.is_finite()));
     }
-
 }
 
 /// Stateful incremental sinc resampler for `high-quality-resample` builds.
@@ -319,10 +319,11 @@ impl StreamingResampler {
             oversampling_factor: 256,
             window: WindowFunction::Blackman2,
         };
-        let inner = Async::<f32>::new_sinc(ratio, 1.0, &params, Self::CHUNK_SIZE, 1, FixedAsync::Input)
-            .unwrap_or_else(|error| {
-                panic!("failed to initialize sinc streaming resampler: {error}")
-            });
+        let inner =
+            Async::<f32>::new_sinc(ratio, 1.0, &params, Self::CHUNK_SIZE, 1, FixedAsync::Input)
+                .unwrap_or_else(|error| {
+                    panic!("failed to initialize sinc streaming resampler: {error}")
+                });
         Self {
             inner,
             chunk_size: Self::CHUNK_SIZE,

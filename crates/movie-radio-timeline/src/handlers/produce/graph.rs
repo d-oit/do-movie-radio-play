@@ -203,6 +203,9 @@ const PROVIDER_CREDENTIALS: &[(&str, &str)] = &[
         "elevenlabs",
         movie_radio_voice::config::ENV_ELEVENLABS_API_KEY,
     ),
-    ("openai", movie_radio_voice::config::ENV_OPENAI_API_KEY),
+    (
+        "openai_compatible_sidecar",
+        movie_radio_voice::config::ENV_OPENAI_COMPATIBLE_TTS_BASE_URL,
+    ),
     ("kokoro", movie_radio_voice::config::ENV_KOKORO_ENDPOINT_URL),
 ];

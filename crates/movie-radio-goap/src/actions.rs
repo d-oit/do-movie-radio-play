@@ -100,8 +100,6 @@ impl Action for ExtractTimeline {
 
 /// Safety margin around each subtitle cue, and the shortest stretch worth narrating.
 const SUBTITLE_PAD_MS: u64 = 300;
-/// Speech-to-text timings are rougher than authored subtitles.
-const DERIVED_CUE_PAD_MS: u64 = 800;
 const MIN_WINDOW_MS: u64 = 1_000;
 
 #[derive(Debug, Default)]
@@ -143,7 +141,7 @@ impl Action for IdentifyVisualGaps {
         }
         let gap_analysis = identifier.identify_gaps(timeline, srt_content.as_deref())?;
         let pad_ms = if ctx.subtitles_derived {
-            DERIVED_CUE_PAD_MS
+            ctx.derived_cue_pad_ms
         } else {
             SUBTITLE_PAD_MS
         };

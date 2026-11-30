@@ -5,6 +5,11 @@ use movie_radio_types::{AnalysisConfig, GapAnalysisOutput, TimelineOutput};
 use movie_radio_verification::VerificationReport;
 use std::path::PathBuf;
 
+/// Default safety margin around speech-to-text derived dialogue cues.
+pub const DEFAULT_DERIVED_CUE_PAD_MS: u64 = 800;
+/// Default minimum Silero VAD evidence a derived cue must carry to be kept.
+pub const DEFAULT_DERIVED_CUE_EVIDENCE_FLOOR: f32 = 0.1;
+
 pub struct PipelineContext {
     pub movie_path: PathBuf,
     pub output_path: PathBuf,
@@ -58,6 +63,12 @@ pub struct PipelineContext {
     pub gap_confidence: Option<f32>,
     /// Cues came from speech-to-text, so gap clipping uses a wider safety pad.
     pub subtitles_derived: bool,
+    /// Safety margin around each derived (speech-to-text) dialogue cue in ms.
+    /// A cue-tuning sweep selects this; the default is the shipped value.
+    pub derived_cue_pad_ms: u64,
+    /// Minimum VAD evidence a derived cue must carry (`--min-vad-evidence`
+    /// of `scripts/transcribe_cues.py`). Applied when cues are derived.
+    pub derived_cue_evidence_floor: f32,
     /// Prebuilt synthesizer chain for tests and offline runs.
     pub voice_orchestrator: Option<std::sync::Arc<movie_radio_voice::voice::SynthesisOrchestrator>>,
     /// Narrator configuration, known characters and the visual review report.
@@ -96,6 +107,8 @@ impl PipelineContext {
             voice_reference: None,
             gap_confidence: None,
             subtitles_derived: false,
+            derived_cue_pad_ms: DEFAULT_DERIVED_CUE_PAD_MS,
+            derived_cue_evidence_floor: DEFAULT_DERIVED_CUE_EVIDENCE_FLOOR,
             voice_orchestrator: None,
             visual: crate::narrate::visual::VisualPipelineState::default(),
         }

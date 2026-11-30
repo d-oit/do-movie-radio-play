@@ -97,7 +97,7 @@
 | **Sprite Fright (unseen)** | **8.5%** | 0.89 | 118 s | 289 s |
 | synthetic kitchen / night | 0.0% | 1.00 | 0 s | 0 s |
 
-These are the **shipped** settings: pad 0.8 s (`DERIVED_CUE_PAD_MS`) and the transcriber's 0.1 evidence floor. `cues.rs` passes neither flag, so tuning performed by the sweep is advisory unless it is wired into the product — a disconnect worth stating plainly, because the dev-selected config (pad 0.3 s / floor 0.3) reports Sprite Fright at 10.3% while the product actually runs the 8.5% row above. The sweep now reports a `shipped` section on every entry so this comparison is automatic rather than reconstructed by hand.
+These are the **shipped default** settings: pad 0.8 s and a 0.1 evidence floor (`DEFAULT_DERIVED_CUE_PAD_MS` / `DEFAULT_DERIVED_CUE_EVIDENCE_FLOOR` in `crates/movie-radio-goap/src/context.rs`). Since #482 both are configurable per run (`--derived-cue-pad-ms` / `--derived-cue-evidence-floor`, or `MRPLAY_DERIVED_CUE_PAD_MS` / `MRPLAY_DERIVED_CUE_EVIDENCE_FLOOR`), and the sweep emits a paste-ready config snippet next to its `shipped` section, so a selected operating point can actually be applied. The dev-selected config (pad 0.3 s / floor 0.3) reports Sprite Fright at 10.3% while the default runs the 8.5% row above.
 
 With the tuned config instead (pad 0.3 s / floor 0.3), the same rows are 3.8% / 3.5% / 3.5% / 10.3% — tuning makes the tuned film and the other two slightly worse than the shipped pad on this metric, i.e. the sweep's selection does not transfer. The honest reading is that 0.8 s padding, not the sweep's winner, is the better setting on the shipped path.
 

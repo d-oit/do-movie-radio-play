@@ -48,7 +48,7 @@ The compiled binary is placed at `target/release/timeline`.
 - `learning-experiments`: List calibration runs, applied profile versions, and experiment records.
 - `merge-timeline <INPUT> --output <JSON>`: Merge adjacent non-voice segments using gap duration thresholds.
 - `export <INPUT> --output <FILE> --format <json|edl|vtt>`: Export timeline to JSON, EDL, or VTT format.
-- `radio-play <MOVIE>`: Execute GOAP-driven radio play production (gap identification, narration, TTS, assembly).
+- `radio-play <MOVIE>`: Execute GOAP-driven radio play production (gap identification, narration, TTS, assembly). Derived-cue tuning: `--derived-cue-pad-ms` (default 800) and `--derived-cue-evidence-floor` (default 0.1), overridable via `MRPLAY_DERIVED_CUE_PAD_MS` / `MRPLAY_DERIVED_CUE_EVIDENCE_FLOOR`.
 - `preview --input <WAV>`: Stream audio file playback to system speakers (requires `playback` feature).
 - `config validate [--config <TOML>]`: Validate application configuration format and values.
 - `voice samples --character <NAME> --input <MOVIE>`: Extract per-character voice sample candidates.

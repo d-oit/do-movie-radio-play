@@ -243,7 +243,9 @@ pub mod narrate;
 pub mod orchestrator;
 mod original_audio;
 pub mod planner;
-pub use context::PipelineContext;
+pub use context::{
+    PipelineContext, DEFAULT_DERIVED_CUE_EVIDENCE_FLOOR, DEFAULT_DERIVED_CUE_PAD_MS,
+};
 pub use original_audio::OriginalAudio;
 pub mod production;
 

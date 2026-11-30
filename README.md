@@ -61,7 +61,11 @@ The compiled binary is placed at `target/release/timeline`.
 
 ## Configuration
 
-Configuration profiles are stored in `config/profiles/` (e.g., `modern-optimized.json`, `legacy-optimized.json`).
+Production runs use the default analysis configuration with the Silero VAD
+engine; `config/profiles/` holds only hand-authored task profiles
+(`radio-play`, `all-gaps`, `ai-voice-replacement`) for `--profile` consumers.
+The retired energy-fitted sweep profiles live under `plans/research/profiles/`
+as archived research artifacts (ADR-0133).
 
 ### AnalysisConfig Fields
 

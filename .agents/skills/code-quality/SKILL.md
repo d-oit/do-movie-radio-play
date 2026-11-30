@@ -124,4 +124,4 @@ if timeout > TIMEOUT_MS { /* ... */ }
 
 ## References
 
-- `agents-docs/SKILL.md` - Skill authoring guide
+- `.agents/skills/skill-creator/SKILL.md` - Skill authoring guide

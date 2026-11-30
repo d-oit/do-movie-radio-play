@@ -50,7 +50,10 @@ Exit codes: `0` pass, `1` failures (or warnings under `--strict-warnings`),
 Universal validation (always on): `SKILL.md` exists, frontmatter with non-empty
 `name`/`description`, relative links resolve, and backticked repo paths exist.
 The path heuristic is reported as warnings so genuine stale references surface
-without false-positive hard failures.
+without false-positive hard failures. Runtime output paths that legitimately do
+not exist in the repository yet (e.g. `analysis/learnings/`) can be declared in
+`evals/checks.json` via `"stale_reference_allow": [path prefixes]`; matching
+references are then exempt from the stale-path warning.
 
 ## Adding an evaluation
 

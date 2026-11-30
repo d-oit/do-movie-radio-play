@@ -33,7 +33,7 @@ readonly MAX_FILE_SIZE=500
 EOF
 ```
 
-**Production:** See guide in `agents-docs/` folder
+**Production:** See guide in `.agents/skills/skill-creator/`
 
 ## Core Sections
 
@@ -71,7 +71,7 @@ npm audit
 - **Tier 2 (Professional):** Add quality gate, atomic commit, security
 - **Tier 3 (Enterprise):** Add skills, sub-agents, nested AGENTS.md
 
-See `agents-docs/SKILLS.md` for tier details.
+See `.agents/skills/skill-creator/SKILL.md` for tier details.
 
 ## Best Practices
 
@@ -79,7 +79,7 @@ See `agents-docs/SKILLS.md` for tier details.
 - Define named constants at top
 - Include pre-existing issue policy
 - Specify quality gate commands
-- Reference @agents-docs/ for detail
+- Reference `.agents/skills/` for detail
 
 ### DON'T:
 - Use magic numbers
@@ -96,6 +96,6 @@ See `agents-docs/SKILLS.md` for tier details.
 
 ## References
 
-- `agents-docs/SKILLS.md` - Skill framework
-- `agents-docs/SUB-AGENTS.md` - Sub-agent patterns
+- `.agents/skills/skill-creator/SKILL.md` - Skill framework
+- `.agents/ORCHESTRATION.md` - Sub-agent patterns
 - https://agents.md - Official spec

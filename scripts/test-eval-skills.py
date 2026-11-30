@@ -143,6 +143,23 @@ class EvalSkillsTestCase(unittest.TestCase):
         self.assertEqual(sample["status"], "fail")
         self.assertTrue(any(c["kind"] == "required_sections" and c["status"] == "fail" for c in sample["checks"]))
 
+    def test_stale_reference_allow_suppresses_expected_absent_paths(self) -> None:
+        skill_dir = self.root / "sample-skill"
+        text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+        (skill_dir / "SKILL.md").write_text(
+            text + "\nRuntime outputs: `analysis/learnings/latest.json` and `scripts/does-not-exist.sh`.\n",
+            encoding="utf-8",
+        )
+        checks = dict(VALID_CHECKS)
+        checks["stale_reference_allow"] = ["analysis/learnings/"]
+        (skill_dir / "evals" / "checks.json").write_text(json.dumps(checks), encoding="utf-8")
+        self.patch_skills_dir()
+        sample = self.sample(self.report_for())
+        self.assertEqual(sample["status"], "warn")
+        warnings = [c for c in sample["checks"] if c["kind"] == "stale_reference" and c["status"] == "warn"]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("does-not-exist.sh", warnings[0]["detail"])
+
     def test_stale_reference_is_warning_not_failure(self) -> None:
         skill_dir = self.root / "sample-skill"
         text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")

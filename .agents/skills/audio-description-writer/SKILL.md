@@ -55,7 +55,7 @@ guidelines and the DCMP / W3C WAI audio-description standards:
    while a skipped pause preserves the original audio. Never return empty
    text for a gap whose budget *can* fit a whole clause.
 
-## Implementation pattern used in `narrate/mod.rs`
+## Implementation pattern used in `crates/movie-radio-goap/src/narrate/mod.rs`
 
 ```rust
 // 1. Ground: read the gap's OWN segment tags first, then neighbours.
@@ -82,7 +82,7 @@ let text = reject_banned_filler(text);
    twice must produce identical text (pattern:
    `test_generate_text_is_deterministic`).
 3. Grep the new code path for the banned-filler constant list in
-   `narrate/mod.rs` (`BANNED_FILLER_ONLY`) — any new template/backend output
+   `crates/movie-radio-goap/src/narrate/mod.rs` (`BANNED_FILLER_ONLY`) — any new template/backend output
    space must route through `reject_banned_filler` or an equivalent guard.
 4. Run a real end-to-end check: `timeline radio-play <movie> --timeline <tagged.json> --output out.mp3`
    against a real or realistic fixture and read the logged
@@ -106,7 +106,7 @@ let text = reject_banned_filler(text);
 | `ambience` | "Eine ruhige Klangkulisse liegt darüber." |
 | `speech_like` | "Gedämpfte Stimmen sind zu hören." |
 
-When adding a new acoustic tag anywhere in the pipeline (`pipeline/tags.rs`
+When adding a new acoustic tag anywhere in the pipeline (`crates/movie-radio-pipeline/src/pipeline/tags.rs`
 or equivalent), add its clause here first, then wire it into
-`content_clause` in `narrate/mod.rs` — keeps the vocabulary and the code in
+`content_clause` in `crates/movie-radio-goap/src/narrate/mod.rs` — keeps the vocabulary and the code in
 sync for future contributors.

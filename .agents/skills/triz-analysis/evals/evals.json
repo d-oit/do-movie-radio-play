@@ -1,0 +1,28 @@
+{
+  "skill_name": "triz-analysis",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Our VAD threshold must be low enough to catch whispers but high enough to reject room noise. Analyze this contradiction with TRIZ.",
+      "expected_output": "The agent formulates the technical contradiction precisely, maps it to relevant TRIZ inventive principles (e.g. segmentation, preliminary action, feedback), and writes findings to analysis/triz/ with a descriptive filename.",
+      "files": [],
+      "assertions": [
+        "The agent states the improving and degrading parameter pair explicitly",
+        "The agent maps the contradiction to at least two TRIZ inventive principles",
+        "The agent grounds each principle in the actual VAD domain (thresholds, frames, noise floor)",
+        "The agent writes findings under analysis/triz/"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Is 'make the detector both more sensitive and less noisy' a well-formed TRIZ contradiction?",
+      "expected_output": "The agent identifies it as a vague formulation, reformulates it as a concrete improving/degrading parameter pair, and explains why concrete parameters are required for principle mapping.",
+      "files": [],
+      "assertions": [
+        "The agent flags the formulation as too vague for TRIZ analysis",
+        "The agent demonstrates a concrete reformulation",
+        "The agent explains how concrete parameters enable principle mapping"
+      ]
+    }
+  ]
+}

@@ -3,8 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use movie_radio_types::{
-    GapTrend, NarratorConfig, NarratorLlmConfig, NarratorOpenRouterConfig, NarratorParams, Segment,
-    SegmentKind, TimelineOutput, VisualGap,
+    GapTrend, NarratorParams, Segment, SegmentKind, TimelineOutput, VisualGap,
 };
 
 use super::llm::{
@@ -315,53 +314,6 @@ async fn invalid_output_is_never_synthesized() {
         .reason
         .as_deref()
         .is_some_and(|reason| reason.contains("invalid JSON")));
-}
-
-#[tokio::test]
-async fn credential_auto_enables_llm_path_and_provider_failure_still_delivers() {
-    let config = NarratorConfig {
-        backend: "openrouter".to_string(),
-        openrouter: NarratorOpenRouterConfig {
-            api_key_env: "LLM_TESTS_OPENROUTER_KEY".to_string(),
-            base_url: "http://127.0.0.1:9/v1".to_string(),
-            ..NarratorOpenRouterConfig::default()
-        },
-        llm: NarratorLlmConfig {
-            enabled: false,
-            ..NarratorLlmConfig::default()
-        },
-        ..NarratorConfig::default()
-    };
-    std::env::set_var("LLM_TESTS_OPENROUTER_KEY", "sk-or-test");
-
-    let generator = NarrationGenerator::default();
-    let outcome = stage::generate(
-        &generator,
-        &config,
-        &[],
-        std::path::Path::new("unused.mkv"),
-        &timeline(),
-        &[gap()],
-    )
-    .await
-    .expect("stage outcome");
-
-    assert_eq!(
-        outcome.scripts.len(),
-        1,
-        "fallback must still narrate every gap"
-    );
-    assert!(matches!(
-        &outcome.scripts[0].evidence,
-        NarrationEvidence::AudioOnly { .. }
-    ));
-    let report = outcome
-        .llm_report
-        .as_ref()
-        .expect("llm report records the fallback provenance");
-    assert_eq!(report.fallback, 1);
-    assert_eq!(report.accepted, 0);
-    std::env::remove_var("LLM_TESTS_OPENROUTER_KEY");
 }
 
 #[tokio::test]

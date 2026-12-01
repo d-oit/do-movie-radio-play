@@ -4,10 +4,15 @@ use std::path::PathBuf;
 pub const ENV_ELEVENLABS_API_KEY: &str = "ELEVENLABS_API_KEY";
 pub const ENV_KOKORO_ENDPOINT_URL: &str = "KOKORO_ENDPOINT_URL";
 pub const ENV_MODAL_TTS_ENDPOINT: &str = "MODAL_TTS_ENDPOINT";
-/// Direct OpenAI key. Not read by default (ADR-131): the OpenAI-compatible TTS
-/// provider is enabled only through an explicit `OPENAI_TTS_BASE_URL` sidecar.
+/// Sidecar base URL for the OpenAI-compatible TTS provider. ADR-131: only an
+/// explicit sidecar base URL enables the provider; a bare `OPENAI_API_KEY` is
+/// never read. The legacy `OPENAI_TTS_BASE_URL` prefix stays readable during a
+/// one-release compatibility window, with the new name winning when both set.
+pub const ENV_OPENAI_COMPATIBLE_TTS_BASE_URL: &str = "OPENAI_COMPATIBLE_TTS_BASE_URL";
+/// Deprecated: legacy sidecar base URL prefix, read only as a fallback.
+pub const LEGACY_ENV_OPENAI_TTS_BASE_URL: &str = "OPENAI_TTS_BASE_URL";
+/// Direct OpenAI key. Never read (ADR-131): it no longer enables any provider.
 pub const ENV_OPENAI_API_KEY: &str = "OPENAI_API_KEY";
-pub const ENV_OPENAI_TTS_BASE_URL: &str = "OPENAI_TTS_BASE_URL";
 const LEGACY_KOKORO_MODEL_PATH: &str = "models/kokoro-martin.onnx";
 const LEGACY_KOKORO_DEVICE: &str = "cpu";
 
@@ -29,7 +34,7 @@ impl Default for VoiceSynthesisConfig {
             fallback_chain: vec![
                 "modal".to_string(),
                 "elevenlabs".to_string(),
-                "openai".to_string(),
+                "openai_compatible_sidecar".to_string(),
             ],
             emotion_mapping: true,
             language: "de".to_string(),
@@ -61,7 +66,7 @@ impl VoiceSynthesisConfig {
         }
         let kokoro_endpoint = std::env::var(ENV_KOKORO_ENDPOINT_URL).ok();
         Self::configure_kokoro_sidecar(&mut config, kokoro_endpoint.as_deref());
-        config.providers.openai = Self::openai_config_from_env();
+        config.providers.openai_compatible_sidecar = Self::openai_config_from_env();
         config
     }
 
@@ -81,19 +86,22 @@ impl VoiceSynthesisConfig {
     fn openai_config_from_env() -> Option<OpenAiConfig> {
         // ADR-131: a bare OPENAI_API_KEY no longer enables a direct OpenAI call.
         // The OpenAI-compatible provider is for explicit local sidecars only.
-        std::env::var(ENV_OPENAI_TTS_BASE_URL).ok().map(|base_url| {
-            tracing::info!(
-                base_url = %base_url,
-                "Using OpenAI-compatible TTS sidecar (German PocketTTS defaults)"
-            );
-            OpenAiConfig {
-                api_key_env: None,
-                base_url,
-                model: "pocket-tts".to_string(),
-                voice: "alba".to_string(),
-                response_format: "wav".to_string(),
-            }
-        })
+        std::env::var(ENV_OPENAI_COMPATIBLE_TTS_BASE_URL)
+            .or_else(|_| std::env::var(LEGACY_ENV_OPENAI_TTS_BASE_URL))
+            .ok()
+            .map(|base_url| {
+                tracing::info!(
+                    base_url = %base_url,
+                    "Using OpenAI-compatible TTS sidecar (German PocketTTS defaults)"
+                );
+                OpenAiConfig {
+                    api_key_env: None,
+                    base_url,
+                    model: "pocket-tts".to_string(),
+                    voice: "alba".to_string(),
+                    response_format: "wav".to_string(),
+                }
+            })
     }
 }
 
@@ -109,8 +117,8 @@ pub struct VoiceProvidersConfig {
     pub elevenlabs: Option<ElevenLabsConfig>,
     #[serde(default)]
     pub modal: Option<ModalConfig>,
-    #[serde(default)]
-    pub openai: Option<OpenAiConfig>,
+    #[serde(default, alias = "openai")]
+    pub openai_compatible_sidecar: Option<OpenAiConfig>,
     #[serde(default)]
     pub audio_cpp: Option<AudioCppConfig>,
 }

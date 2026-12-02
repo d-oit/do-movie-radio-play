@@ -94,6 +94,40 @@ as archived research artifacts (ADR-0133).
 - `experiment_tags`: Array of string tags for tracking experiment parameters.
 - `sound_effects`: Configuration object for SFX indexing, local paths, and API backends (default: null).
 
+### Narration Providers (LLM)
+
+Gap narration prefers the structured LLM path whenever a provider credential
+is configured (ADR-130 addendum, ADR-131); without one, the deterministic
+template path is used and output is unchanged. Two supported backends:
+
+- **OpenRouter (cloud)**: set the key environment variable named by
+  `narrator.openrouter.api_key_env` (default `OPENROUTER_API_KEY`).
+- **Ollama (local, no key)**: set `narrator.backend = "ollama_local"` and the
+  model via `narrator.ollama_local.model` (default `llama3.1:8b`).
+
+End-to-end local example with no cloud key:
+
+```bash
+# 1. Start Ollama and pull the narration model
+ollama serve &
+ollama pull llama3.1:8b
+
+# 2. Point the narrator at it (config TOML)
+#    [narrator]
+#    backend = "ollama_local"
+#    [narrator.ollama_local]
+#    base_url = "http://localhost:11434"
+#    model = "llama3.1:8b"
+
+# 3. Produce — structured narration runs, per-window provenance lands in
+#    <output>.llm-narration.json and the review player shows it
+./target/release/timeline produce --input movie.mkv --output out/deliverable.wav
+```
+
+On provider failure the labelled acoustic fallback still produces a complete
+deliverable; the failure is recorded per window in the report. Banned-filler
+rejection (ADR-128) applies to every path including the LLM one.
+
 ### Segment Output Schema
 
 - `start_ms`: Segment start timestamp in milliseconds.

@@ -432,7 +432,15 @@ async fn stage_reports_bounded_fallback_when_backend_key_is_missing() {
 #[tokio::test]
 async fn stage_without_llm_opt_in_stays_deterministic() {
     let generator = NarrationGenerator::default();
-    let config = movie_radio_types::NarratorConfig::default();
+    // Hermetic: the config names an unset variable, so an ambient
+    // OPENROUTER_API_KEY cannot flip this run onto the network path.
+    let config = movie_radio_types::NarratorConfig {
+        openrouter: movie_radio_types::NarratorOpenRouterConfig {
+            api_key_env: "LLM_TESTS_ABSENT_OPENROUTER_KEY".to_string(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
     let first = stage::generate(
         &generator,
         &config,

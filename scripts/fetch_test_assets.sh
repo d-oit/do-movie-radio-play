@@ -1,5 +1,25 @@
 #!/usr/bin/env bash
 set -uo pipefail
+# Per-job asset profiles: only fetch what the calling job consumes, so a
+# single critical-asset failure cannot abort jobs that never use it.
+# Profiles: test (Elephants Dream + subtitle truth), coverage (nothing),
+# bench (trailer + Elephants Dream), all (default: everything).
+PROFILE="all"
+if [[ "${1:-}" == "--profile" ]]; then
+  PROFILE="${2:?--profile requires an argument}"
+  shift 2
+fi
+case "$PROFILE" in
+  test|coverage|bench|all) ;;
+  *) echo "unknown profile: $PROFILE (expected test|coverage|bench|all)" >&2; exit 2 ;;
+esac
+
+# A profile needs a group when it is `all` or names the group itself.
+profile_needs(){
+  local group="$1"
+  [[ "$PROFILE" == "all" || "$PROFILE" == "$group" ]]
+}
+
 mkdir -p testdata/raw
 FAIL_COUNT=0
 fetch(){
@@ -116,35 +136,50 @@ PY
   fi
 }
 # Layer 3: Post-2000 video fixtures only.
-# Elephants Dream (2006) - Blender Open Movie
-fetch "https://archive.org/download/ElephantsDream/ed_1024_512kb.mp4" "testdata/raw/elephants_dream_2006.mp4" || true
-if [[ ! -s "testdata/raw/elephants_dream_2006.mp4" ]]; then
-  fetch "https://download.blender.org/ED/elephantsdream-480-h264-st-aac.mov" "testdata/raw/elephants_dream_2006.mp4"
+# Elephants Dream (2006) - Blender Open Movie. Consumed by the `test` profile
+# (check_validation_coverage --tier A --strict-files) and the `bench` profile.
+if profile_needs test || profile_needs bench; then
+  fetch "https://archive.org/download/ElephantsDream/ed_1024_512kb.mp4" "testdata/raw/elephants_dream_2006.mp4" || true
+  if [[ ! -s "testdata/raw/elephants_dream_2006.mp4" ]]; then
+    fetch "https://download.blender.org/ED/elephantsdream-480-h264-st-aac.mov" "testdata/raw/elephants_dream_2006.mp4"
+  fi
 fi
-# Multilingual subtitle fixtures for non-English validation coverage
-fetch "https://commons.wikimedia.org/wiki/TimedText:Elephants_Dream_(2006).webm.es.srt?action=raw" "testdata/raw/elephants_dream_2006.es.srt"
-fetch "https://commons.wikimedia.org/wiki/TimedText:Elephants_Dream_(2006).webm.de.srt?action=raw" "testdata/raw/elephants_dream_2006.de.srt"
-# Big Buck Bunny trailer (2008) - Blender Open Movie trailer
-fetch_video_with_mirrors \
-  "testdata/raw/big_buck_bunny_trailer_2008.mov" \
-  "https://download.blender.org/peach/trailer/trailer_480p.mov" \
-  "https://upload.wikimedia.org/wikipedia/commons/b/b3/Big_Buck_Bunny_Trailer_400p.ogv"
-# Sintel trailer (2010) - Blender Open Movie trailer
-fetch_video_with_mirrors \
-  "testdata/raw/sintel_trailer_2010.mp4" \
-  "https://download.blender.org/durian/trailer/sintel_trailer-720p.mp4" \
-  "https://upload.wikimedia.org/wikipedia/commons/0/06/Sintel_trailer-1080p.ogv"
-# Elephants Dream teaser (2006) - Blender Open Movie teaser
-fetch "https://download.blender.org/demo/movies/elephantsdream_teaser.mp4.zip" "testdata/raw/elephantsdream_teaser.mp4.zip"
-extract_first_mp4_from_zip "testdata/raw/elephantsdream_teaser.mp4.zip" "testdata/raw/elephantsdream_teaser.mp4"
-# Caminandes: Gran Dillama (2013) - Blender Foundation short
-fetch "https://download.blender.org/demo/movies/caminandes_gran_dillama.mp4.zip" "testdata/raw/caminandes_gran_dillama.mp4.zip"
-extract_first_mp4_from_zip "testdata/raw/caminandes_gran_dillama.mp4.zip" "testdata/raw/caminandes_gran_dillama.mp4"
+# Multilingual subtitle fixtures for non-English validation coverage (`test` profile)
+if profile_needs test; then
+  fetch "https://commons.wikimedia.org/wiki/TimedText:Elephants_Dream_(2006).webm.es.srt?action=raw" "testdata/raw/elephants_dream_2006.es.srt"
+  fetch "https://commons.wikimedia.org/wiki/TimedText:Elephants_Dream_(2006).webm.de.srt?action=raw" "testdata/raw/elephants_dream_2006.de.srt"
+fi
+# Big Buck Bunny trailer (2008) - Blender Open Movie trailer (`bench` fallback)
+if profile_needs bench; then
+  fetch_video_with_mirrors \
+    "testdata/raw/big_buck_bunny_trailer_2008.mov" \
+    "https://download.blender.org/peach/trailer/trailer_480p.mov" \
+    "https://upload.wikimedia.org/wikipedia/commons/b/b3/Big_Buck_Bunny_Trailer_400p.ogv"
+fi
+# Sintel trailer (2010) - Blender Open Movie trailer (`bench`; other jobs never use it)
+if profile_needs bench; then
+  fetch_video_with_mirrors \
+    "testdata/raw/sintel_trailer_2010.mp4" \
+    "https://download.blender.org/durian/trailer/sintel_trailer-720p.mp4" \
+    "https://upload.wikimedia.org/wikipedia/commons/0/06/Sintel_trailer-1080p.ogv"
+fi
+# Elephants Dream teaser (2006) - Blender Open Movie teaser (`all` only)
+if profile_needs all; then
+  fetch "https://download.blender.org/demo/movies/elephantsdream_teaser.mp4.zip" "testdata/raw/elephantsdream_teaser.mp4.zip"
+  extract_first_mp4_from_zip "testdata/raw/elephantsdream_teaser.mp4.zip" "testdata/raw/elephantsdream_teaser.mp4"
+fi
+# Caminandes: Gran Dillama (2013) - Blender Foundation short (`all` only)
+if profile_needs all; then
+  fetch "https://download.blender.org/demo/movies/caminandes_gran_dillama.mp4.zip" "testdata/raw/caminandes_gran_dillama.mp4.zip"
+  extract_first_mp4_from_zip "testdata/raw/caminandes_gran_dillama.mp4.zip" "testdata/raw/caminandes_gran_dillama.mp4"
+fi
 
 # Tears of Steel (2012, CC-BY) - second validation film with timed dialogue truth (#364).
 # Subtitles are small and always fetched; the 372 MB film only with FETCH_SECOND_FILM=1.
-fetch "https://download.blender.org/demo/movies/ToS/subtitles/TOS-en.srt" "testdata/raw/tears_of_steel_2012.en.srt"
-fetch "https://download.blender.org/demo/movies/ToS/subtitles/TOS-de.srt" "testdata/raw/tears_of_steel_2012.de.srt"
+if profile_needs all; then
+  fetch "https://download.blender.org/demo/movies/ToS/subtitles/TOS-en.srt" "testdata/raw/tears_of_steel_2012.en.srt"
+  fetch "https://download.blender.org/demo/movies/ToS/subtitles/TOS-de.srt" "testdata/raw/tears_of_steel_2012.de.srt"
+fi
 verify_sha256(){
   local file="$1"; local want="$2"
   [[ -s "$file" ]] || return 0
@@ -212,7 +247,18 @@ if [[ "${FETCH_SECOND_FILM:-0}" == "1" ]]; then
   fi
 fi
 
-CRITICAL_ASSETS="testdata/raw/elephants_dream_2006.mp4 testdata/raw/sintel_trailer_2010.mp4"
+# Criticality is per profile: only assets the profile actually consumes may
+# abort it. The sintel trailer is critical for `bench` (pipeline_bench
+# prefers it, falling back to Big Buck Bunny, Elephants Dream, synthetic
+# audio) and for `all` (local dev keeps today's behaviour); Big Buck Bunny is
+# just one of those fallbacks, so it stays optional. `test` needs only
+# Elephants Dream and its subtitle truth; `coverage` needs no film at all.
+case "$PROFILE" in
+  test) CRITICAL_ASSETS="testdata/raw/elephants_dream_2006.mp4" ;;
+  coverage) CRITICAL_ASSETS="" ;;
+  bench) CRITICAL_ASSETS="testdata/raw/elephants_dream_2006.mp4 testdata/raw/sintel_trailer_2010.mp4" ;;
+  *) CRITICAL_ASSETS="testdata/raw/elephants_dream_2006.mp4 testdata/raw/sintel_trailer_2010.mp4" ;;
+esac
 ALL_ASSETS="testdata/raw/elephants_dream_2006.mp4 testdata/raw/elephants_dream_2006.es.srt testdata/raw/elephants_dream_2006.de.srt testdata/raw/big_buck_bunny_trailer_2008.mov testdata/raw/sintel_trailer_2010.mp4 testdata/raw/elephantsdream_teaser.mp4 testdata/raw/caminandes_gran_dillama.mp4"
 
 missing_critical=0

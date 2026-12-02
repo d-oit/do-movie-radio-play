@@ -4,7 +4,8 @@ Pre-existing issues encountered during implementation runs that could not be fix
 Each entry includes file path, description, priority, and suggested approach.
 
 **Created:** 2026-06-23
-**Updated:** 2026-11-04 — LLM provider policy (ADR-131): OpenRouter/Ollama/merge.dev only
+**Updated:** 2026-12-02 — intermittent CI test audit (fixed vs. unreproduced)
+
 ## Open
 
 | Path | Description | Priority |
@@ -57,3 +58,58 @@ All 4 LOC violations have been resolved by splitting files into submodules:
 | `movie-radio-pipeline/src/pipeline/mod.rs` | 527 | Extracted filters.rs + benchmark.rs | `mod.rs` (475), `filters.rs` (41), `benchmark.rs` (25) |
 
 Also fixed: `scripts/quality_gate.sh` LOC scan updated from `src/` to `crates/` (post-restructure).
+
+## Intermittent CI tests (2026-12-02 audit)
+
+Scope: 500 recent Quality Gate and sweep runs contained 48 failures. No run had been
+re-run (every attempt was 1), so flakiness was identified by matching failing job names
+across commits, then each candidate was stress-tested locally. Reproductions below were
+run against the pre-fix code and repeated against the merged code under the same
+conditions.
+
+### Fixed (#500, squash `0cec50b`)
+
+- `planner::tests::test_radio_play_pipeline_plan`
+  (`crates/movie-radio-goap/src/planner.rs`)
+  - Root cause: asserted `duration.as_millis() < 10`. The goal search is deterministic;
+    only the wall-clock bound depends on machine load, so a correct search fails on a
+    busy runner.
+  - Reproduced: 10 of 40 runs failed at `--test-threads=128` with background CPU load,
+    panicking at `planner.rs:155` with `Planning overhead should be < 10ms`; 2 of 25 at
+    default parallelism.
+  - Fix: assert plan contents and that a repeated search returns the identical plan.
+    After: 0 of 40 under the same stress.
+
+- `scripts/test-quality-gate-fix.sh` (test 5)
+  - Root cause: the self-test ran the real `quality_gate.sh` with the repository root as
+    its working directory. That gate enforces repository-wide invariants, notably the
+    500-line source cap, so the test failed whenever any unrelated source file grew past
+    the limit, which it never intended to cover.
+  - Reproduced: passes on a clean tree; with one 520-line file present it prints
+    `❌ 5. Successful fix and recheck: expected exit code 0, got 1` and
+    `[FAIL] LOC: 1 files exceed 500 lines`. The same signature appears in 12 recent runs
+    (41713305021, 41803631230, 42096504181, 43575440476, 46496325392, 46512541384 and
+    six more).
+  - Fix: build a minimal fixture tree and run the gate there. After: passes on a clean
+    tree and with the same 520-line file present.
+
+No retries, skips, `#[ignore]` markers, or serialization crates were added; the change is
+two files (+33/−19).
+
+### Could not reproduce (left unchanged)
+
+- `narrate::visual::tests::provider_timeout_falls_back` (1 s timeout against a 1.5 s
+  provider): never failed in 20 runs, including single-core starvation via `taskset`.
+- Environment-variable tests in `handlers/cues.rs`, `production/manifest`, the VAD
+  engines, Freesound, and the voice sidecars: 12 repeated parallel runs per crate, all
+  green. No cross-test interference: each uses a distinct variable name, and `redact()`
+  is only reached from its own test.
+
+### Ruled out as non-flakes
+
+- `items_after_test_module` (clippy) and the markdown-lint findings were genuine defects
+  on their branches, not timing-dependent.
+- Missing media fixtures and `cargo run could not determine which binary to run` in the
+  validation/optimization sweeps were already fixed upstream (per-job asset fetching,
+  `--bin timeline` in `scripts/benchmark.sh`).
+- `install-system-deps` apt timeouts were runner infrastructure, not test logic.

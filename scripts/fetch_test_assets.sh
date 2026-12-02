@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+set -uo pipefail
 # Per-job asset profiles: only fetch what the calling job consumes, so a
 # single critical-asset failure cannot abort jobs that never use it.
 # Profiles: test (Elephants Dream + subtitle truth), coverage (nothing),
@@ -249,12 +250,13 @@ fi
 # Criticality is per profile: only assets the profile actually consumes may
 # abort it. The sintel trailer is critical for `bench` (pipeline_bench
 # prefers it, falling back to Big Buck Bunny, Elephants Dream, synthetic
-# audio) and for `all` (local dev keeps today's behaviour); `test` needs only
+# audio) and for `all` (local dev keeps today's behaviour); Big Buck Bunny is
+# just one of those fallbacks, so it stays optional. `test` needs only
 # Elephants Dream and its subtitle truth; `coverage` needs no film at all.
 case "$PROFILE" in
   test) CRITICAL_ASSETS="testdata/raw/elephants_dream_2006.mp4" ;;
   coverage) CRITICAL_ASSETS="" ;;
-  bench) CRITICAL_ASSETS="testdata/raw/elephants_dream_2006.mp4 testdata/raw/sintel_trailer_2010.mp4 testdata/raw/big_buck_bunny_trailer_2008.mov" ;;
+  bench) CRITICAL_ASSETS="testdata/raw/elephants_dream_2006.mp4 testdata/raw/sintel_trailer_2010.mp4" ;;
   *) CRITICAL_ASSETS="testdata/raw/elephants_dream_2006.mp4 testdata/raw/sintel_trailer_2010.mp4" ;;
 esac
 ALL_ASSETS="testdata/raw/elephants_dream_2006.mp4 testdata/raw/elephants_dream_2006.es.srt testdata/raw/elephants_dream_2006.de.srt testdata/raw/big_buck_bunny_trailer_2008.mov testdata/raw/sintel_trailer_2010.mp4 testdata/raw/elephantsdream_teaser.mp4 testdata/raw/caminandes_gran_dillama.mp4"

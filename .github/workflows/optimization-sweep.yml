@@ -43,5 +43,5 @@ jobs:
         with:
           name: optimized-profiles
           path: |
-            config/profiles/modern-optimized.json
-            config/profiles/legacy-optimized.json
+            plans/research/profiles/modern-optimized.json
+            plans/research/profiles/legacy-optimized.json

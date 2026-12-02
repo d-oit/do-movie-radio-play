@@ -74,7 +74,7 @@ where
     let mut resampler = crate::pipeline::resample::StreamingResampler::new(
         stream.source_sample_rate,
         target_sample_rate,
-    );
+    )?;
     let mut pending: Vec<f32> = Vec::with_capacity(samples_per_chunk);
     let mut chunk_idx = 0usize;
     let mut total_samples = 0u64;

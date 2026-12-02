@@ -68,15 +68,15 @@ pub struct StreamingResampler {
 
 #[cfg(not(feature = "high-quality-resample"))]
 impl StreamingResampler {
-    pub fn new(src_rate: u32, dst_rate: u32) -> Self {
-        Self {
+    pub fn new(src_rate: u32, dst_rate: u32) -> Result<Self> {
+        Ok(Self {
             ratio: dst_rate as f64 / src_rate as f64,
             passthrough: src_rate == dst_rate,
             next_out: 0,
             base: 0,
             total_in: 0,
             buf: std::collections::VecDeque::new(),
-        }
+        })
     }
 
     pub fn push(&mut self, input: &[f32]) -> Vec<f32> {
@@ -186,9 +186,11 @@ impl StreamingResampler {
     /// Bounded per-chunk working block for the wrapped sinc kernel.
     const CHUNK_SIZE: usize = SINC_CHUNK_SIZE;
 
-    pub fn new(src_rate: u32, dst_rate: u32) -> Self {
+    /// Returns `Err` when the sinc kernel cannot be constructed, so callers can
+    /// fall back to a whole-buffer decode instead of aborting the stream.
+    pub fn new(src_rate: u32, dst_rate: u32) -> Result<Self> {
         if src_rate == dst_rate {
-            return Self {
+            return Ok(Self {
                 inner: None,
                 ratio: 1.0,
                 queue: Vec::new(),
@@ -197,7 +199,7 @@ impl StreamingResampler {
                 produced_total: 0,
                 emitted_total: 0,
                 frames_to_trim: 0,
-            };
+            });
         }
         let ratio = dst_rate as f64 / src_rate as f64;
         let params = SincInterpolationParameters {
@@ -209,11 +211,11 @@ impl StreamingResampler {
         };
         let inner =
             Async::<f32>::new_sinc(ratio, 1.0, &params, Self::CHUNK_SIZE, 1, FixedAsync::Input)
-                .unwrap_or_else(|error| {
-                    panic!("failed to initialize sinc streaming resampler: {error}")
-                });
+                .map_err(|error| {
+                    anyhow::anyhow!("failed to initialize sinc streaming resampler: {error}")
+                })?;
         let frames_to_trim = inner.output_delay();
-        Self {
+        Ok(Self {
             inner: Some(inner),
             ratio,
             queue: Vec::new(),
@@ -222,7 +224,7 @@ impl StreamingResampler {
             produced_total: 0,
             emitted_total: 0,
             frames_to_trim,
-        }
+        })
     }
 
     /// Buffers input and resamples every full kernel chunk it completes.
@@ -332,6 +334,16 @@ mod tests {
     }
 
     #[test]
+    fn streaming_resampler_passthrough_when_rates_match() {
+        let input = vec![0.0, 0.5, 1.0, 0.5, 0.0];
+        let mut resampler = StreamingResampler::new(16_000, 16_000).unwrap();
+        let mut streamed = resampler.push(&input[..2]);
+        streamed.extend(resampler.push(&input[2..]));
+        assert_eq!(streamed, input);
+        assert!(resampler.finish().is_empty());
+    }
+
+    #[test]
     fn resample_downsample_48k_to_16k() {
         let input: Vec<f32> = (0..192)
             .map(|i| (i as f32 / 192.0 * std::f32::consts::TAU).sin())
@@ -372,7 +384,7 @@ mod tests {
             let whole = resample(&input, src, dst).unwrap();
 
             for split in [1usize, 97, 1_000, 8_191] {
-                let mut resampler = StreamingResampler::new(src, dst);
+                let mut resampler = StreamingResampler::new(src, dst).unwrap();
                 let mut streamed = Vec::new();
                 for chunk in input.chunks(split) {
                     streamed.extend(resampler.push(chunk));
@@ -394,7 +406,7 @@ mod tests {
     fn streaming_resampler_upsamples_across_boundaries() {
         let input = tone(4_000, 300.0, 16_000);
         let whole = resample(&input, 16_000, 48_000).unwrap();
-        let mut resampler = StreamingResampler::new(16_000, 48_000);
+        let mut resampler = StreamingResampler::new(16_000, 48_000).unwrap();
         let mut streamed = Vec::new();
         for chunk in input.chunks(333) {
             streamed.extend(resampler.push(chunk));

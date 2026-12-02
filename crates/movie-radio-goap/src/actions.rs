@@ -372,6 +372,15 @@ mod tests {
                 trend: None,
             }],
         });
+        // Hermetic: an ambient OPENROUTER_API_KEY must not route this run
+        // through a live provider call instead of the acoustic path.
+        ctx.visual.narrator_config = Some(movie_radio_types::NarratorConfig {
+            openrouter: movie_radio_types::NarratorOpenRouterConfig {
+                api_key_env: "GOAP_ACTIONS_TEST_ABSENT_OPENROUTER_KEY".to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
 
         GenerateNarration
             .execute(&mut ctx)

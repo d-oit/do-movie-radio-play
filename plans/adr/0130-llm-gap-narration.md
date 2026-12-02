@@ -74,3 +74,22 @@ validator change ships:
 `testdata/narration/gap_response_de.json` and `gap_response_en.json` are the
 accepted reference examples; `gap_response_prose_and_fence.txt` covers
 prose-wrapped output and an instruction-injection attempt.
+
+## Addendum: Credential-Gated Default (2026-11-30, #489)
+
+**Decision**: the structured LLM path is no longer gated on a separate
+`narrator.llm.enabled` opt-in. The narration stage now prefers the structured
+LLM path whenever the configured narrator backend has a usable credential per
+ADR-131: `openrouter` with a non-empty `narrator.openrouter.api_key_env`
+variable, or `ollama_local` (no key needed — naming the backend *is* the
+opt-in). Without a credential the deterministic template path remains the
+default and its behaviour is unchanged.
+
+The policy hierarchy per run: visual narration (`narrator.visual.provider !=
+"none"`, ADR-129) > structured LLM narration (credential present or
+`narrator.llm.enabled`) > deterministic template path. On provider failure the
+labelled acoustic fallback still produces a complete deliverable; the
+`.llm-narration.json` report records per-window provenance (accepted /
+rejected / fallback), so review shows which path produced each line.
+`reject_banned_filler` (ADR-128) stays active on every path including the LLM
+one.

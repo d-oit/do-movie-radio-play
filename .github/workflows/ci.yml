@@ -134,6 +134,10 @@ jobs:
         with:
           scandir: './scripts'
           severity: warning
+          # Pinned: the action defaults to "stable", so a new ShellCheck release
+          # can fail this job without a repository change (SC2337 arrived in
+          # v0.12.0). Bump deliberately, fixing new findings in the same PR.
+          version: v0.12.0
       - name: Test Quality Gate Fix Runner
         run: bash scripts/test-quality-gate-fix.sh
       - name: Test System Dependency Installer

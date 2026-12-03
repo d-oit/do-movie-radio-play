@@ -59,7 +59,7 @@ for skill_path in "$SKILLS_SRC"/*/; do
   fi
 
   # Check frontmatter exists (starts with ---)
-  if ! head -1 "$skill_file" | grep -q '^---'; then
+  if ! grep -q '^---' <(head -1 "$skill_file"); then
     printf "  ${YELLOW}⚠${NC} %s: SKILL.md missing frontmatter (recommended: start with ---)\n" "$skill_name"
   else
     skill_lines=$(wc -l < "$skill_file")

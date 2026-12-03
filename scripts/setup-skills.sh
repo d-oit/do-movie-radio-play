@@ -38,15 +38,15 @@ for d in "$SKILLS_DIR"/*; do
   fi
 
   # Check frontmatter block exists (starts with ---)
-  if ! head -n 1 "$skill_file" | grep -q '^---'; then
+  if ! grep -q '^---' <(head -n 1 "$skill_file"); then
     echo "WARNING: $name/SKILL.md missing frontmatter header (---)"
   else
     # Check for name field in frontmatter
-    if ! awk '/^---$/{n++} n==1 && /^name:/{print "yes"; exit}' "$skill_file" | grep -q "yes"; then
+    if ! grep -q "yes" <(awk '/^---$/{n++} n==1 && /^name:/{print "yes"; exit}' "$skill_file"); then
       echo "WARNING: $name/SKILL.md missing 'name:' field in frontmatter"
     fi
     # Check for description field in frontmatter
-    if ! awk '/^---$/{n++} n==1 && /^description:/{print "yes"; exit}' "$skill_file" | grep -q "yes"; then
+    if ! grep -q "yes" <(awk '/^---$/{n++} n==1 && /^description:/{print "yes"; exit}' "$skill_file"); then
       echo "WARNING: $name/SKILL.md missing 'description:' field in frontmatter"
     fi
   fi

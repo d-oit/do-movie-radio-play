@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
-use movie_radio_pipeline::voice_clone::extract_candidates;
-use movie_radio_types::{voice_clone::load_reference_audio, VoiceReference};
+use movie_radio_pipeline::voice_clone::extract_candidates_with_diarization;
+use movie_radio_types::{voice_clone::load_reference_audio, DiarizationTrack, VoiceReference};
 use std::fs;
 use std::path::PathBuf;
 
@@ -20,11 +20,27 @@ pub fn handle_voice_samples(
     character: String,
     input: PathBuf,
     output: Option<PathBuf>,
+    diarization: Option<PathBuf>,
+    speaker: Option<String>,
 ) -> Result<()> {
     validate_character_handle(&character)?;
 
+    if speaker.is_some() && diarization.is_none() {
+        anyhow::bail!("--speaker requires --diarization <TURNS_JSON>");
+    }
+    let track = diarization
+        .as_deref()
+        .map(DiarizationTrack::load)
+        .transpose()?;
+
     let cfg = crate::app_config_loader::load_app_config(None)?;
-    let candidates = extract_candidates(&input, &cfg, &character)?;
+    let candidates = extract_candidates_with_diarization(
+        &input,
+        &cfg,
+        &character,
+        track.as_ref(),
+        speaker.as_deref(),
+    )?;
 
     let out = output.unwrap_or_else(|| PathBuf::from(format!("voice_samples/{character}.json")));
 
@@ -46,6 +62,27 @@ pub fn handle_voice_samples(
         out.display(),
         candidates.len()
     );
+    if let Some(track) = track.as_ref() {
+        println!(
+            "diarization: {} turn(s), {} speaker(s) from {}{}",
+            track.turns.len(),
+            track.speakers().len(),
+            diarization
+                .as_ref()
+                .map_or_else(|| "(inline)".to_string(), |p| p.display().to_string()),
+            speaker
+                .as_ref()
+                .map_or_else(String::new, |s| format!(" — pinned to {s}"))
+        );
+        for cand in &candidates {
+            if let Some(attribution) = cand.speaker_attribution() {
+                println!(
+                    " - {} speaker={} purity={:.2} turns={}",
+                    cand.id, attribution.speaker, attribution.purity, attribution.turn_count
+                );
+            }
+        }
+    }
     println!(
         "runtime={} family={} — capability check passed",
         cfg.voice_clone.runtime, cfg.voice_clone.family
@@ -119,8 +156,14 @@ pub fn handle_voice_list() -> Result<()> {
         } else {
             println!("voice references (stored total: {}):", references.len());
             for r in &references {
+                let attribution = r.speaker_attribution().map_or_else(String::new, |a| {
+                    format!(
+                        " speaker={} purity={:.2} turns={}",
+                        a.speaker, a.purity, a.turn_count
+                    )
+                });
                 println!(
-                    " - [{}] character={} runtime={} family={} samples={}",
+                    " - [{}] character={} runtime={} family={} samples={}{attribution}",
                     r.id,
                     r.character_name,
                     r.runtime,
@@ -268,6 +311,8 @@ mod tests {
             "alice".to_string(),
             PathBuf::from("testdata/movie.mkv"),
             Some(out_json.clone()),
+            None,
+            None,
         )?;
         assert!(out_json.exists());
 

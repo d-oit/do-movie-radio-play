@@ -250,7 +250,8 @@ fi
 # Criticality is per profile: only assets the profile actually consumes may
 # abort it. The sintel trailer is critical for `bench` (pipeline_bench
 # prefers it, falling back to Big Buck Bunny, Elephants Dream, synthetic
-# audio) and for `all` (local dev keeps today's behaviour); `test` needs only
+# audio) and for `all` (local dev keeps today's behaviour); Big Buck Bunny is
+# just one of those fallbacks, so it stays optional. `test` needs only
 # Elephants Dream and its subtitle truth; `coverage` needs no film at all.
 case "$PROFILE" in
   test) CRITICAL_ASSETS="testdata/raw/elephants_dream_2006.mp4" ;;

@@ -1,6 +1,7 @@
 mod app_config_loader;
 mod cli;
 mod cli_review_feedback;
+mod cli_voice;
 mod config;
 mod handlers;
 mod merge;
@@ -218,7 +219,15 @@ fn dispatch_command(cmd: Commands) -> Result<()> {
                 character,
                 input,
                 output,
-            } => crate::voice_clone_handler::handle_voice_samples(character, input, output),
+                diarization,
+                speaker,
+            } => crate::voice_clone_handler::handle_voice_samples(
+                character,
+                input,
+                output,
+                diarization,
+                speaker,
+            ),
             crate::cli::VoiceCommands::List => crate::voice_clone_handler::handle_voice_list(),
             crate::cli::VoiceCommands::Test {
                 character,

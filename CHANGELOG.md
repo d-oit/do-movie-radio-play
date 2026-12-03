@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- feat(voice): opt-in speaker diarization input for `voice samples` — single-speaker clip selection, per-clip purity/turn metadata in `voice list`, and a gated pyannote sidecar (#483).
 - feat(narration): LLM-backed gap narration with structured evidence ids, timing/language/claim validation, bounded retries and a labelled acoustic fallback (#412).
 - feat(narration): optional visual scene understanding with bounded frame sampling, provider-agnostic vision, grounded evidence and a labelled audio-only fallback (#409).
 - feat(voice): configurable OpenAI-compatible TTS endpoint — `base_url` + optional auth enables local German sidecars (audio.cpp/PocketTTS) with OpenAI as default (#212).

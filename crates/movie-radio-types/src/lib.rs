@@ -1,6 +1,7 @@
 pub mod app_config;
 pub mod compute;
 pub mod config;
+pub mod diarization;
 pub mod error;
 pub mod features;
 pub mod fingerprint;
@@ -26,6 +27,7 @@ pub use config::{
     GpuPolicyConfig, GpuPoolEndpoint, KokoroConfig, MergeOptions, MergeStrategy, OrpheusConfig,
     Qwen3Config, VoiceProvidersConfig, VoiceSynthesisConfig,
 };
+pub use diarization::{DiarizationTrack, SpeakerAttribution, SpeakerTurn};
 pub use error::TimelineError;
 pub use features::FeatureSet;
 pub use fingerprint::Fingerprint;

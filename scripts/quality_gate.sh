@@ -201,7 +201,7 @@ if command -v cargo-audit &>/dev/null; then
   info "Running security audit..."
   AUDIT_OUTPUT=$(cargo audit 2>&1) && AUDIT_EXIT=$? || AUDIT_EXIT=$?
   if [ "$AUDIT_EXIT" -ne 0 ]; then
-    if echo "$AUDIT_OUTPUT" | grep -q "unsupported CVSS version"; then
+    if grep -q "unsupported CVSS version" <<< "$AUDIT_OUTPUT"; then
       warn "cargo-audit: Skipping due to RustSec advisory format issue"
     else
       fail "Security audit: vulnerabilities found"

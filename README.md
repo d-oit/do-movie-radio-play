@@ -12,6 +12,9 @@ for audio description, synthesizes narrator voice tracks, and mixes final radio 
 - Rust 1.88 or higher (`rustc`, `cargo`, `rustfmt`, `clippy`)
 - FFmpeg (required when processing non-WAV media containers)
 - ALSA development libraries (`libasound2-dev` on Linux) when built with system playback support
+- Optional speaker diarization for `voice samples --diarization`: `pip install pyannote.audio`.
+  The `pyannote/speaker-diarization-3.1` weights are gated on Hugging Face — accept the
+  conditions on the model page, then export an access token as `DIAZ_HF_TOKEN`.
 
 Development setup script:
 
@@ -51,7 +54,7 @@ The compiled binary is placed at `target/release/timeline`.
 - `radio-play <MOVIE>`: Execute GOAP-driven radio play production (gap identification, narration, TTS, assembly). Derived-cue tuning: `--derived-cue-pad-ms` (default 800) and `--derived-cue-evidence-floor` (default 0.1), overridable via `MRPLAY_DERIVED_CUE_PAD_MS` / `MRPLAY_DERIVED_CUE_EVIDENCE_FLOOR`.
 - `preview --input <WAV>`: Stream audio file playback to system speakers (requires `playback` feature).
 - `config validate [--config <TOML>]`: Validate application configuration format and values.
-- `voice samples --character <NAME> --input <MOVIE>`: Extract per-character voice sample candidates.
+- `voice samples --character <NAME> --input <MOVIE> [--diarization <TURNS_JSON>] [--speaker <LABEL>]`: Extract per-character voice sample candidates. With `--diarization` (from `python3 scripts/research/diarize_cues.py <movie> turns.json`), clips come from single-speaker turns and carry speaker/purity metadata; `--speaker` pins extraction to one diarization label.
 - `voice list`: Display inventory of stored voice references.
 - `voice test --character <NAME> --text <TEXT>`: Synthesize speech using a stored character voice reference.
 - `narrate [--scene <N>] [--dry-run]`: Render narrator prompt template or request narration text from LLM backend.

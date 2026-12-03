@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use movie_radio_types::{AnalysisConfig, AppConfig, VoiceReference};
+use movie_radio_types::{AnalysisConfig, AppConfig, DiarizationTrack, VoiceReference};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -39,8 +39,43 @@ pub fn extract_candidates(
     cfg: &AppConfig,
     character: &str,
 ) -> Result<Vec<VoiceReference>> {
+    extract_candidates_with_diarization(input, cfg, character, None, None)
+}
+
+/// Extract candidates with optional speaker turns from
+/// `scripts/research/diarize_cues.py`.
+///
+/// With a track, clips come from single-speaker runs of one speaker per
+/// dialogue gap; a gap whose turns are all shorter than the configured
+/// minimum falls back to whole-gap tiling with per-clip purity metadata.
+/// `speaker` pins extraction to one diarization label (identity-safe: clips
+/// never mix that speaker with another).
+pub fn extract_candidates_with_diarization(
+    input: &Path,
+    cfg: &AppConfig,
+    character: &str,
+    diarization: Option<&DiarizationTrack>,
+    speaker: Option<&str>,
+) -> Result<Vec<VoiceReference>> {
     validate_character(character)?;
     reject_escape(input, "input path")?;
+
+    if let Some(requested) = speaker {
+        let Some(track) = diarization else {
+            anyhow::bail!("speaker selection requires a diarization track");
+        };
+        let speakers = track.speakers();
+        if !speakers.iter().any(|s| s == requested) {
+            anyhow::bail!(
+                "diarization track has no speaker '{requested}' — available: {}",
+                if speakers.is_empty() {
+                    "(none)".to_string()
+                } else {
+                    speakers.join(", ")
+                }
+            );
+        }
+    }
 
     let supports_clone = matches!(
         cfg.voice_clone.family.as_str(),
@@ -106,56 +141,69 @@ pub fn extract_candidates(
         // honest.
         let mut candidate_no: usize = 0;
         'gaps: for (start, end) in &gaps {
-            let mut chunk_start = *start;
-            while chunk_start < *end {
-                let chunk_len = end.saturating_sub(chunk_start).min(MAX_CANDIDATE_MS);
-                if chunk_len < min_ms {
-                    break;
-                }
-                let chunk_end = chunk_start + chunk_len;
-                candidate_no += 1;
-
-                let mut meta = HashMap::default();
-                meta.insert("start_ms".to_string(), serde_json::json!(chunk_start));
-                meta.insert("end_ms".to_string(), serde_json::json!(chunk_end));
-                meta.insert("duration_ms".to_string(), serde_json::json!(chunk_len));
-
-                // Persist the interval as its own clip: consumers feed
-                // `sample_paths` straight to synthesis, so the whole movie
-                // here would clone non-voice regions the filter excluded.
-                let sample_path = match write_candidate_clip(
-                    input,
-                    character,
-                    candidate_no,
-                    chunk_start,
-                    chunk_end,
-                ) {
-                    Ok(path) => path,
-                    Err(err) => {
-                        tracing::warn!(error = %err, "skipping candidate: clip write failed");
-                        chunk_start = chunk_end;
-                        continue;
+            // Without a track this is the whole gap, preserving the previous
+            // behavior exactly; with one it is the chosen speaker's runs.
+            for (span_start, span_end) in plan_gap_spans(diarization, *start, *end, speaker, min_ms)
+            {
+                let mut chunk_start = span_start;
+                while chunk_start < span_end {
+                    let chunk_len = span_end.saturating_sub(chunk_start).min(MAX_CANDIDATE_MS);
+                    if chunk_len < min_ms {
+                        break;
                     }
-                };
+                    let chunk_end = chunk_start + chunk_len;
+                    candidate_no += 1;
 
-                let cand = VoiceReference {
-                    id: format!("{character}_candidate_{candidate_no}"),
-                    character_name: character.to_string(),
-                    sample_paths: vec![sample_path],
-                    metadata: meta,
-                    created_at: None,
-                    runtime: cfg.voice_clone.runtime.clone(),
-                    family: cfg.voice_clone.family.clone(),
-                    model: cfg.voice_clone.model.clone(),
-                    language: cfg.voice_clone.language.clone(),
-                };
-                if cand.validate().is_ok() {
-                    candidates.push(cand);
-                    if candidates.len() >= max_candidates.max(1) {
-                        break 'gaps;
+                    let mut meta = HashMap::default();
+                    meta.insert("start_ms".to_string(), serde_json::json!(chunk_start));
+                    meta.insert("end_ms".to_string(), serde_json::json!(chunk_end));
+                    meta.insert("duration_ms".to_string(), serde_json::json!(chunk_len));
+                    if let Some(track) = diarization {
+                        if let Some(attribution) = track.attribution(chunk_start, chunk_end) {
+                            attribution.insert_metadata(
+                                &mut meta,
+                                &track.overlapping_turns(chunk_start, chunk_end),
+                            );
+                        }
                     }
+
+                    // Persist the interval as its own clip: consumers feed
+                    // `sample_paths` straight to synthesis, so the whole movie
+                    // here would clone non-voice regions the filter excluded.
+                    let sample_path = match write_candidate_clip(
+                        input,
+                        character,
+                        candidate_no,
+                        chunk_start,
+                        chunk_end,
+                    ) {
+                        Ok(path) => path,
+                        Err(err) => {
+                            tracing::warn!(error = %err, "skipping candidate: clip write failed");
+                            chunk_start = chunk_end;
+                            continue;
+                        }
+                    };
+
+                    let cand = VoiceReference {
+                        id: format!("{character}_candidate_{candidate_no}"),
+                        character_name: character.to_string(),
+                        sample_paths: vec![sample_path],
+                        metadata: meta,
+                        created_at: None,
+                        runtime: cfg.voice_clone.runtime.clone(),
+                        family: cfg.voice_clone.family.clone(),
+                        model: cfg.voice_clone.model.clone(),
+                        language: cfg.voice_clone.language.clone(),
+                    };
+                    if cand.validate().is_ok() {
+                        candidates.push(cand);
+                        if candidates.len() >= max_candidates.max(1) {
+                            break 'gaps;
+                        }
+                    }
+                    chunk_start = chunk_end;
                 }
-                chunk_start = chunk_end;
             }
         }
     }
@@ -183,6 +231,51 @@ pub fn extract_candidates(
     }
 
     Ok(candidates)
+}
+
+/// Spans of one dialogue gap that candidate clips may be sliced from.
+///
+/// Without a track, or when every diarized turn in the gap is shorter than
+/// `min_ms`, the whole gap is returned and purity is recorded per clip. With
+/// a track, the gap is split into single-speaker runs long enough to sample:
+/// all speakers' runs, or only the requested label when pinned.
+fn plan_gap_spans(
+    diarization: Option<&DiarizationTrack>,
+    start_ms: u64,
+    end_ms: u64,
+    speaker: Option<&str>,
+    min_ms: u64,
+) -> Vec<(u64, u64)> {
+    let Some(track) = diarization else {
+        return vec![(start_ms, end_ms)];
+    };
+    if let Some(requested) = speaker {
+        return track
+            .speaker_runs(requested, start_ms, end_ms)
+            .into_iter()
+            .filter(|(start, end)| end - start >= min_ms)
+            .collect();
+    }
+
+    let mut runs: Vec<(u64, u64)> = Vec::new();
+    for name in track.speakers() {
+        runs.extend(
+            track
+                .speaker_runs(&name, start_ms, end_ms)
+                .into_iter()
+                .filter(|(start, end)| end - start >= min_ms),
+        );
+    }
+    if runs.is_empty() {
+        tracing::info!(
+            start_ms,
+            end_ms,
+            "no single-speaker run covers the minimum sample; tiling the multi-speaker gap"
+        );
+        return vec![(start_ms, end_ms)];
+    }
+    runs.sort_unstable();
+    runs
 }
 
 /// Slice `[start_ms, end_ms)` from the decoded input and persist it as a
@@ -233,181 +326,5 @@ fn write_candidate_clip(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::PathBuf;
-
-    fn write_test_wav(path: &std::path::Path, secs: u64) {
-        // Speech bursts (440 Hz) separated by silence: silence becomes
-        // non-voice segments, the bursts between them become candidates.
-        // Bursts at 1-2.5s, 3.5-4.5s, 8-14s (last gap: 6s for the default
-        // 6s floor); pure silence yields no speech gaps at all.
-        let rate = 16_000u32;
-        let spec = hound::WavSpec {
-            channels: 1,
-            sample_rate: rate,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        };
-        let mut writer = hound::WavWriter::create(path, spec).expect("create test wav");
-        for n in 0..rate as u64 * secs {
-            let t = n as f32 / rate as f32;
-            let speech =
-                (1.0..2.5).contains(&t) || (3.5..4.5).contains(&t) || (8.0..14.0).contains(&t);
-            let sample = if speech {
-                (f32::sin(t * 440.0 * std::f32::consts::TAU) * 16_000.0) as i16
-            } else {
-                0i16
-            };
-            writer.write_sample(sample).expect("write sample");
-        }
-        writer.finalize().expect("finalize test wav");
-    }
-
-    fn write_long_speech_wav(path: &std::path::Path, secs: u64, speech_end_secs: u64) {
-        // Continuous "speech" tone from 0 up to `speech_end_secs`, then true
-        // silence to `secs`. The silent tail must clear `min_non_voice_ms`
-        // (10s default) so the extractor reports it as one non-voice
-        // segment, leaving a single long dialogue gap in front of it.
-        let rate = 16_000u32;
-        let spec = hound::WavSpec {
-            channels: 1,
-            sample_rate: rate,
-            bits_per_sample: 16,
-            sample_format: hound::SampleFormat::Int,
-        };
-        let mut writer = hound::WavWriter::create(path, spec).expect("create test wav");
-        for n in 0..rate as u64 * secs {
-            let t = n as f32 / rate as f32;
-            let sample = if (t as u64) < speech_end_secs {
-                (f32::sin(t * 440.0 * std::f32::consts::TAU) * 16_000.0) as i16
-            } else {
-                0i16
-            };
-            writer.write_sample(sample).expect("write sample");
-        }
-        writer.finalize().expect("finalize test wav");
-    }
-
-    #[test]
-    fn long_speech_span_is_chunked_into_multiple_candidates() -> anyhow::Result<()> {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let input = dir.path().join("movie.wav");
-        // 41s of continuous "speech" followed by 11s of silence: one
-        // dialogue gap far longer than MAX_CANDIDATE_MS (15s).
-        write_long_speech_wav(&input, 52, 41);
-        let cfg = AppConfig::default();
-        let cands = extract_candidates(&input, &cfg, "alice")?;
-
-        assert!(
-            cands.len() >= 2,
-            "a >15s span must yield multiple candidates, got {}",
-            cands.len()
-        );
-        for cand in &cands {
-            let duration_ms = cand
-                .metadata
-                .get("duration_ms")
-                .and_then(serde_json::Value::as_u64)
-                .expect("duration_ms present");
-            assert!(duration_ms <= MAX_CANDIDATE_MS, "chunk exceeds cap");
-        }
-        // Chunks must tile the span back-to-back with no gaps between them.
-        let mut sorted: Vec<(u64, u64)> = cands
-            .iter()
-            .map(|c| {
-                let start = c.metadata["start_ms"].as_u64().unwrap();
-                let end = c.metadata["end_ms"].as_u64().unwrap();
-                (start, end)
-            })
-            .collect();
-        sorted.sort_unstable();
-        for pair in sorted.windows(2) {
-            assert_eq!(pair[0].1, pair[1].0, "chunks must be contiguous");
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn extract_valid() -> anyhow::Result<()> {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let input = dir.path().join("movie.wav");
-        write_test_wav(&input, 30);
-        let cfg = AppConfig::default();
-        let cands = extract_candidates(&input, &cfg, "alice")?;
-        assert!(!cands.is_empty());
-        assert_eq!(cands[0].character_name, "alice");
-        // Clips are sliced intervals, not the whole movie.
-        for cand in &cands {
-            if !cand.metadata.contains_key("fallback") {
-                let clip = cand.sample_paths.first().expect("clip path");
-                assert_ne!(clip, &input, "candidate must point at its clip");
-                assert!(clip.exists(), "clip must be written");
-            }
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn unsupported_family_rejected() {
-        let mut cfg = AppConfig::default();
-        cfg.voice_clone.family = "unknown_family".to_string();
-        assert!(extract_candidates(&PathBuf::from("testdata/a.mkv"), &cfg, "bob").is_err());
-    }
-
-    #[test]
-    fn empty_character_rejected() {
-        let cfg = AppConfig::default();
-        assert!(extract_candidates(&PathBuf::from("testdata/a.mkv"), &cfg, "").is_err());
-    }
-
-    #[test]
-    fn dotted_filenames_accepted() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let input = dir.path().join("movie..final.wav");
-        write_test_wav(&input, 30);
-        let cfg = AppConfig::default();
-        // `..` inside a filename is not a parent-dir escape.
-        assert!(extract_candidates(&input, &cfg, "alice").is_ok());
-    }
-
-    #[test]
-    fn configured_minimum_sample_seconds_enforced() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let input = dir.path().join("movie.wav");
-        write_test_wav(&input, 30);
-        let mut cfg = AppConfig::default();
-        // Default floor is 6s; raising it must not admit shorter gaps.
-        cfg.voice_clone.min_sample_seconds = 60.0;
-        let cands = extract_candidates(&input, &cfg, "alice").expect("run");
-        for cand in &cands {
-            if let Some(serde_json::Value::Number(ms)) = cand.metadata.get("duration_ms") {
-                assert!(
-                    ms.as_u64().unwrap_or(u64::MAX) >= 60_000
-                        || cand.metadata.contains_key("fallback")
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn one_second_minimum_admitted() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let input = dir.path().join("movie.wav");
-        write_test_wav(&input, 30);
-        let mut cfg = AppConfig::default();
-        cfg.voice_clone.min_sample_seconds = 1.0;
-        // Schema floor (1s) applies: must not error, whatever gaps decode yields.
-        assert!(extract_candidates(&input, &cfg, "alice").is_ok());
-    }
-
-    #[test]
-    fn traversal_inputs_rejected() {
-        let cfg = AppConfig::default();
-        assert!(extract_candidates(&PathBuf::from("../secret/movie.wav"), &cfg, "alice").is_err());
-        assert!(extract_candidates(&PathBuf::from("testdata/a.wav"), &cfg, "../../pwn").is_err());
-        // Absolute paths are accepted: reads use the caller's own privileges.
-        let abs = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/movie.mkv"));
-        assert!(extract_candidates(&abs, &cfg, "alice").is_ok());
-    }
-}
+#[path = "voice_clone_tests.rs"]
+mod tests;

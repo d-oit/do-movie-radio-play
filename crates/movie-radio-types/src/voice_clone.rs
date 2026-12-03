@@ -49,6 +49,11 @@ impl VoiceReference {
         }
         Ok(())
     }
+
+    /// Speaker attribution recorded by `voice samples --diarization`, if any.
+    pub fn speaker_attribution(&self) -> Option<crate::diarization::SpeakerAttribution> {
+        crate::diarization::SpeakerAttribution::from_metadata(&self.metadata)
+    }
 }
 
 /// Load the first usable clone reference from a `voice samples` JSON file.

@@ -194,7 +194,6 @@ fn test_decode_audio_chunks_cb_streaming() {
     assert_eq!(total_samples, 48000);
 }
 
-#[cfg(not(feature = "high-quality-resample"))]
 fn write_tone_wav(path: &std::path::Path, rate: u32, channels: u16, seconds: f32) {
     let spec = WavSpec {
         channels,
@@ -219,7 +218,6 @@ fn write_tone_wav(path: &std::path::Path, rate: u32, channels: u16, seconds: f32
     writer.finalize().unwrap();
 }
 
-#[cfg(not(feature = "high-quality-resample"))]
 #[test]
 fn test_streaming_symphonia_matches_buffered_chunks() {
     let temp_dir = tempfile::tempdir().unwrap();

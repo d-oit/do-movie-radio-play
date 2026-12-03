@@ -55,7 +55,6 @@ fn open_stream(path: &Path, extension: Option<&str>) -> Result<SymphoniaStream> 
 /// Decodes in packets and hands resampled mono chunks to `callback`, never
 /// holding the whole decoded track. Output matches [`decode_via_symphonia`]
 /// sample for sample, including the chunk split.
-#[cfg(not(feature = "high-quality-resample"))]
 pub fn stream_via_symphonia_chunks<F>(
     path: &Path,
     extension: Option<&str>,
@@ -75,7 +74,7 @@ where
     let mut resampler = crate::pipeline::resample::StreamingResampler::new(
         stream.source_sample_rate,
         target_sample_rate,
-    );
+    )?;
     let mut pending: Vec<f32> = Vec::with_capacity(samples_per_chunk);
     let mut chunk_idx = 0usize;
     let mut total_samples = 0u64;

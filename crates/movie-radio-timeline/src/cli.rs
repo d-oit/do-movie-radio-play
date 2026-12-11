@@ -313,6 +313,9 @@ pub enum Commands {
         /// Min VAD evidence for a derived cue (default 0.1; env MRPLAY_DERIVED_CUE_EVIDENCE_FLOOR).
         #[arg(long)]
         derived_cue_evidence_floor: Option<f32>,
+        /// Diarized speaker turns JSON (`diarize_cues.py` output); names nearby speakers in narration evidence.
+        #[arg(long, value_name = "TURNS_JSON")]
+        diarization: Option<PathBuf>,
     },
     /// Preview a WAV file by streaming to system audio output.
     /// Useful for quick QA without writing intermediate files.

@@ -192,6 +192,27 @@ impl DiarizationTrack {
             .collect()
     }
 
+    /// Turns that touch `[start_ms - window_ms, end_ms + window_ms]` (bounds
+    /// inclusive), sorted by start, end, then speaker so the result is
+    /// deterministic even for a hand-built, unsorted track.
+    pub fn turns_within(&self, start_ms: u64, end_ms: u64, window_ms: u64) -> Vec<SpeakerTurn> {
+        let low = start_ms.saturating_sub(window_ms);
+        let high = end_ms.saturating_add(window_ms);
+        let mut turns: Vec<SpeakerTurn> = self
+            .turns
+            .iter()
+            .filter(|t| t.end_ms >= low && t.start_ms <= high)
+            .cloned()
+            .collect();
+        turns.sort_by(|a, b| {
+            a.start_ms
+                .cmp(&b.start_ms)
+                .then(a.end_ms.cmp(&b.end_ms))
+                .then(a.speaker.cmp(&b.speaker))
+        });
+        turns
+    }
+
     /// Contiguous runs of one speaker clipped to `[start_ms, end_ms)`.
     pub fn speaker_runs(&self, speaker: &str, start_ms: u64, end_ms: u64) -> Vec<(u64, u64)> {
         let mut runs: Vec<(u64, u64)> = Vec::new();
@@ -317,5 +338,28 @@ mod tests {
         let parsed = SpeakerAttribution::from_metadata(&metadata).expect("metadata attribution");
         assert_eq!(parsed, attribution);
         Ok(())
+    }
+
+    #[test]
+    fn turns_within_includes_exact_window_bounds_and_sorts() {
+        let track = DiarizationTrack {
+            turns: vec![
+                turn(20_000, 21_000, "B"),
+                turn(0, 5_000, "A"),
+                turn(0, 4_999, "A"),
+                turn(26_000, 27_000, "C"),
+                turn(26_001, 27_000, "D"),
+                turn(30_000, 31_000, "E"),
+            ],
+            ..DiarizationTrack::default()
+        };
+        // Window is [10_000, 26_000]: ends at 10_000 and starts at 26_000 count.
+        let near = track.turns_within(15_000, 21_000, 5_000);
+        let labels: Vec<&str> = near.iter().map(|t| t.speaker.as_str()).collect();
+        assert_eq!(labels, vec!["B", "C"]);
+        let wide = track.turns_within(5_000, 21_000, 5_000);
+        let labels: Vec<&str> = wide.iter().map(|t| t.speaker.as_str()).collect();
+        assert_eq!(labels, vec!["A", "A", "B", "C"]);
+        assert!(wide[0].end_ms < wide[1].end_ms);
     }
 }

@@ -15,7 +15,9 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 use movie_radio_pipeline::narrator::NarratorAiBackend;
-use movie_radio_types::{NarratorParams, RenderedPrompt, TimelineOutput, VisualGap};
+use movie_radio_types::{
+    DiarizationTrack, NarratorParams, RenderedPrompt, TimelineOutput, VisualGap,
+};
 
 mod contract;
 
@@ -24,7 +26,7 @@ pub(crate) use self::contract::{
     parse_response, render_gap_prompt, request_from_context, validate_response,
 };
 
-use super::{NarrationEvidence, NarrationGenerator, NarrationScript};
+use super::{speakers, NarrationEvidence, NarrationGenerator, NarrationScript};
 
 /// Version of `templates/narrator_gap_prompt.md`; echoed into every request
 /// and report so a stored narration can be traced to the prompt that made it.
@@ -257,6 +259,7 @@ pub async fn generate_scripts(
     params: &NarratorParams,
     timeline: &TimelineOutput,
     gaps: &[VisualGap],
+    diarization: Option<&DiarizationTrack>,
 ) -> Result<LlmOutcome> {
     // Deterministic descriptions are the fallback for transport failures.
     let fallback = generator.generate(timeline, gaps)?;
@@ -282,7 +285,10 @@ pub async fn generate_scripts(
         }
 
         let context = generator.extract_context(timeline, gap);
-        let request = request_from_context(
+        let speaker_turns = diarization
+            .map(|track| speakers::gap_speaker_turns(track, gap.start_ms, gap.end_ms))
+            .unwrap_or_default();
+        let mut request = request_from_context(
             &context,
             gap.start_ms,
             gap.end_ms,
@@ -291,6 +297,9 @@ pub async fn generate_scripts(
             max_words,
             generator.words_per_minute,
         );
+        request
+            .acoustic_evidence
+            .extend(speakers::speaker_evidence(&speaker_turns));
         let previous_text = scripts
             .last()
             .filter(|script| script.gap_end_ms == gap.start_ms)
@@ -313,6 +322,7 @@ pub async fn generate_scripts(
                         uncertainty: response.uncertainty.clone(),
                         pronunciation: response.pronunciation.clone(),
                     },
+                    speaker_context: speaker_turns,
                 });
                 accepted += 1;
                 windows.push(LlmWindowReport {

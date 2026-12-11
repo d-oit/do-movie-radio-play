@@ -274,6 +274,7 @@ async fn accepted_output_carries_evidence_ids_in_script() {
         &NarratorParams::default(),
         &timeline(),
         &[gap()],
+        None,
     )
     .await
     .expect("generate scripts");
@@ -301,6 +302,7 @@ async fn invalid_output_is_never_synthesized() {
         &NarratorParams::default(),
         &timeline(),
         &[gap()],
+        None,
     )
     .await
     .expect("generate scripts");
@@ -328,6 +330,7 @@ async fn provider_error_falls_back_to_labelled_acoustic_text() {
         &NarratorParams::default(),
         &timeline(),
         &[gap()],
+        None,
     )
     .await
     .expect("generate scripts");
@@ -414,6 +417,7 @@ async fn stage_reports_bounded_fallback_when_backend_key_is_missing() {
         std::path::Path::new("movie.mkv"),
         &timeline(),
         &[gap()],
+        None,
     )
     .await
     .expect("stage");
@@ -448,6 +452,7 @@ async fn stage_without_llm_opt_in_stays_deterministic() {
         std::path::Path::new("movie.mkv"),
         &timeline(),
         &[gap()],
+        None,
     )
     .await
     .expect("first stage run");
@@ -458,6 +463,7 @@ async fn stage_without_llm_opt_in_stays_deterministic() {
         std::path::Path::new("movie.mkv"),
         &timeline(),
         &[gap()],
+        None,
     )
     .await
     .expect("second stage run");

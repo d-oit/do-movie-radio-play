@@ -73,6 +73,8 @@ pub struct PipelineContext {
     pub voice_orchestrator: Option<std::sync::Arc<movie_radio_voice::voice::SynthesisOrchestrator>>,
     /// Narrator configuration, known characters and the visual review report.
     pub visual: crate::narrate::visual::VisualPipelineState,
+    /// Opt-in diarized speaker turns used as narration evidence (#483).
+    pub diarization: Option<movie_radio_types::DiarizationTrack>,
 }
 
 impl PipelineContext {
@@ -111,6 +113,7 @@ impl PipelineContext {
             derived_cue_evidence_floor: DEFAULT_DERIVED_CUE_EVIDENCE_FLOOR,
             voice_orchestrator: None,
             visual: crate::narrate::visual::VisualPipelineState::default(),
+            diarization: None,
         }
     }
 }

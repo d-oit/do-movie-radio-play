@@ -15,6 +15,11 @@ for audio description, synthesizes narrator voice tracks, and mixes final radio 
 - Optional speaker diarization for `voice samples --diarization`: `pip install pyannote.audio`.
   The `pyannote/speaker-diarization-3.1` weights are gated on Hugging Face — accept the
   conditions on the model page, then export an access token as `DIAZ_HF_TOKEN`.
+- Optional speech-separation veto for `radio-play --separation-track`: `pip install demucs`.
+  CPU-only is enough (`--device cpu`, the default; slow on feature-length audio). Demucs
+  downloads the `htdemucs` weights on first use from Meta's public weight host (not
+  Hugging Face) and caches them. Build the track with
+  `python3 scripts/research/demucs_vocals.py <movie> vocals.json`.
 
 Development setup script:
 

@@ -385,6 +385,7 @@ mod trace_quality_tests {
                 word_count: 1,
                 duration_ms: 500,
                 evidence: crate::narrate::NarrationEvidence::default(),
+                speaker_context: Vec::new(),
             },
             crate::narrate::NarrationScript {
                 gap_start_ms: 2000,
@@ -394,6 +395,7 @@ mod trace_quality_tests {
                 word_count: 1,
                 duration_ms: 500,
                 evidence: crate::narrate::NarrationEvidence::default(),
+                speaker_context: Vec::new(),
             },
         ]);
         ctx.narration_audio = vec![None, None];

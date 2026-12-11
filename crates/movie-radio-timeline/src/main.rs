@@ -173,6 +173,7 @@ fn dispatch_command(cmd: Commands) -> Result<()> {
             mastering_profile,
             derived_cue_pad_ms,
             derived_cue_evidence_floor,
+            diarization,
         } => handlers::handle_radio_play(
             movie,
             handlers::RadioPlayOptions {
@@ -194,6 +195,7 @@ fn dispatch_command(cmd: Commands) -> Result<()> {
                 mastering_profile,
                 derived_cue_pad_ms,
                 derived_cue_evidence_floor,
+                diarization,
             },
         ),
         Commands::Calibrate {

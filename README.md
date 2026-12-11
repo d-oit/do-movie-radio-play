@@ -97,6 +97,48 @@ as archived research artifacts (ADR-0133).
 - `experiment_tags`: Array of string tags for tracking experiment parameters.
 - `sound_effects`: Configuration object for SFX indexing, local paths, and API backends (default: null).
 
+### Sound Effects
+
+Non-voice segments can layer extra clips under the assembled radio play. Clips
+come from a local library laid out as `assets/sfx/<tag>/<clip>.{wav,mp3,flac,ogg}`.
+Tags are derived from the folder names and the clip's file-name parts
+(`rain/soft_rain.wav` carries `rain`, `soft`, `soft_rain`).
+
+- **Triggers** (`sfx_trigger` per segment): `none` adds nothing; `auto_select`
+  picks the best clip for the segment's tags and optional mood (non-voice
+  segments of 3 s or more with no trigger are filled this way); `specific`
+  looks a clip up by id; `ai_generate` renders a clip from a prompt and needs
+  the `ai_generate` backend enabled.
+- **Deterministic**: the library index is sorted by path and candidates are
+  ordered by provider, then clip id (file name without extension), then path,
+  so the same library and trigger always select the same clip.
+- **Offline by default**: the local backend reads only `assets/sfx` and makes
+  no network calls. Freesound and `ai_generate` are off unless enabled.
+- **No library, no change**: without `assets/sfx` (or when nothing matches) no
+  effect is mixed and the output is byte-identical to the pass-through
+  assembly; the film's own effects stay in the original track. Set
+  `on_missing = "fail"` to abort instead of warning when a required clip is
+  missing.
+
+```toml
+[sound_effects]
+enabled = true            # false skips every backend
+cache_dir = ".movie-radio/sfx-cache"
+offline = false           # true serves cached assets only
+on_missing = "warn"       # or "fail"
+
+[sound_effects.local]
+root = "./assets/sfx"
+recursive = true
+max_file_bytes = 50000000
+
+[sound_effects.freesound]
+enabled = false
+
+[sound_effects.ai_generate]
+enabled = false
+```
+
 ### Narration Providers (LLM)
 
 Gap narration prefers the structured LLM path whenever a provider credential

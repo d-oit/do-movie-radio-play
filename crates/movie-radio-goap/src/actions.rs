@@ -222,6 +222,7 @@ impl Action for GenerateNarration {
                 &ctx.movie_path,
                 timeline,
                 gaps,
+                ctx.diarization.as_ref(),
             )
             .await?
         };
@@ -309,6 +310,7 @@ mod tests {
             word_count: 2,
             duration_ms: 1_000,
             evidence: NarrationEvidence::default(),
+            speaker_context: Vec::new(),
         }
     }
 

@@ -32,6 +32,7 @@ fn scripts() -> Vec<NarrationScript> {
         word_count: 7,
         duration_ms: 2_000,
         evidence: NarrationEvidence::default(),
+        speaker_context: Vec::new(),
     }]
 }
 

@@ -28,6 +28,7 @@ pub struct RadioPlayOptions {
     pub mastering_profile: Option<String>,
     pub derived_cue_pad_ms: Option<u64>,
     pub derived_cue_evidence_floor: Option<f32>,
+    pub diarization: Option<PathBuf>,
 }
 
 fn default_vad_engine(
@@ -49,6 +50,9 @@ pub fn handle_radio_play(movie: PathBuf, opts: RadioPlayOptions) -> Result<()> {
     // Unique run id up front: same-movie runs started in the same second
     // must not share the run_traces primary key.
     ctx.run_id = Some(movie_radio_goap::fallback_run_id(&ctx.movie_path));
+    if let Some(path) = &opts.diarization {
+        ctx.diarization = Some(movie_radio_types::DiarizationTrack::load(path)?);
+    }
     if opts.analyze_only {
         ctx.subtitles_path = opts.subtitles;
     } else {

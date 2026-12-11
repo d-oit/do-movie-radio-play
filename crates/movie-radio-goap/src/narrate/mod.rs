@@ -8,6 +8,7 @@ mod lang;
 use lang::Phrases;
 
 pub mod llm;
+pub mod speakers;
 pub mod stage;
 pub mod visual;
 
@@ -57,6 +58,10 @@ pub struct NarrationScript {
     pub duration_ms: u64,
     #[serde(default)]
     pub evidence: NarrationEvidence,
+    /// Diarized speaker turns near the gap; empty (and omitted from JSON)
+    /// unless a diarization track was supplied.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub speaker_context: Vec<movie_radio_types::SpeakerTurn>,
 }
 
 pub struct NarrationGenerator {
@@ -147,6 +152,7 @@ impl NarrationGenerator {
                 word_count,
                 duration_ms,
                 evidence: NarrationEvidence::default(),
+                speaker_context: Vec::new(),
             });
         }
 
@@ -408,6 +414,8 @@ pub(crate) struct GapContext {
 
 #[cfg(test)]
 mod llm_tests;
+#[cfg(test)]
+mod speakers_tests;
 
 #[cfg(test)]
 mod tests;

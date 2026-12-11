@@ -393,3 +393,22 @@ fn streaming_sfx_mix_without_effects_matches_ducked_mix() {
     assert_eq!(buffered, mixed);
     assert_eq!(mixed, streamed(&assembler, &original, &narrations));
 }
+
+#[test]
+fn empty_sfx_library_output_is_byte_identical_to_pass_through() {
+    // No `assets/sfx` library means no rendered clips; the SFX-aware entry
+    // point must emit exactly the bytes of the plain narration-only path.
+    let assembler = RadioPlayAssembler::new(16_000, 50, 0.3);
+    let original = varied_source(30_000);
+    for narrations in [Vec::new(), vec![make_narration(1_000, 3_000)]] {
+        let mut plain = Vec::new();
+        assembler
+            .assemble_to_writer(original.as_slice(), &narrations, &mut plain)
+            .expect("plain assembly");
+        let mut with_sfx = Vec::new();
+        assembler
+            .assemble_with_sfx_to_writer(original.as_slice(), &narrations, &[], &mut with_sfx)
+            .expect("assembly with empty sfx");
+        assert_eq!(plain, with_sfx);
+    }
+}

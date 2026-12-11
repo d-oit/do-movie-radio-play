@@ -354,4 +354,70 @@ mod tests {
         );
         Ok(())
     }
+
+    fn build_backend(root: &Path, names: &[&str]) -> Result<LocalSfxBackend> {
+        for name in names {
+            let path = root.join(name);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(path, make_wav_bytes())?;
+        }
+        let mut backend = LocalSfxBackend::with_root_for_test(
+            root.to_path_buf(),
+            LocalSfxConfig {
+                root: root.display().to_string(),
+                recursive: true,
+                max_file_bytes: 50_000_000,
+            },
+        );
+        backend.rebuild_index()?;
+        Ok(backend)
+    }
+
+    async fn relative_results(
+        backend: &LocalSfxBackend,
+        root: &Path,
+        query: &SfxQuery,
+    ) -> Result<Vec<String>> {
+        let canonical = root.canonicalize()?;
+        Ok(backend
+            .search(query)
+            .await?
+            .into_iter()
+            .map(|c| {
+                Path::new(&c.path_or_url)
+                    .strip_prefix(&canonical)
+                    .map(|p| p.display().to_string())
+                    .unwrap_or(c.path_or_url)
+            })
+            .collect())
+    }
+
+    #[tokio::test]
+    async fn independently_built_indexes_rank_identically() -> Result<()> {
+        let clips = [
+            "rain/soft.wav",
+            "rain/heavy.wav",
+            "storm/rain_loud.wav",
+            "forest/birds.wav",
+            "rain.wav",
+        ];
+        let reversed: Vec<&str> = clips.iter().rev().copied().collect();
+        let dir_a = tempdir()?;
+        let dir_b = tempdir()?;
+        let a = build_backend(dir_a.path(), &clips)?;
+        let b = build_backend(dir_b.path(), &reversed)?;
+        let q = SfxQuery {
+            tags: vec!["rain".to_string()],
+            mood: None,
+            duration_secs: None,
+            prompt: None,
+        };
+        let ra = relative_results(&a, dir_a.path(), &q).await?;
+        let rb = relative_results(&b, dir_b.path(), &q).await?;
+        assert_eq!(ra, rb);
+        assert_eq!(ra.len(), 4, "forest/birds.wav must not match: {ra:?}");
+        Ok(())
+    }
 }

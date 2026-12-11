@@ -8,7 +8,7 @@ use crate::util;
 use movie_radio_io::json::{read_json, read_timeline, write_json_pretty};
 use movie_radio_learning::adaptive_thresholds;
 use movie_radio_learning::database;
-use movie_radio_pipeline::pipeline::{extract_timeline, prompts, tags};
+use movie_radio_pipeline::pipeline::{extract_timeline, prompts};
 use movie_radio_types::{Segment, SegmentKind};
 use movie_radio_verification::verification::{
     verify_timeline, VerificationReport, VerificationStatus,
@@ -255,7 +255,7 @@ pub fn handle_tag(
 ) -> Result<()> {
     let mut timeline = read_timeline(&input)?;
     let rules = load_tag_rules(calibration_profile.as_deref())?;
-    tags::add_tags(&input_media, &mut timeline, rules.as_ref())?;
+    super::tagging::tag_media_windowed(&input_media, &mut timeline, rules.as_ref())?;
     write_json_pretty(&output, &timeline)?;
     Ok(())
 }

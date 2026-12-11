@@ -316,6 +316,9 @@ pub enum Commands {
         /// Opt-in vocal-separation track (`scripts/research/demucs_vocals.py` JSON); vocals it finds veto narration gaps.
         #[arg(long)]
         separation_track: Option<PathBuf>,
+        /// Diarized speaker turns JSON (`diarize_cues.py` output); names nearby speakers in narration evidence.
+        #[arg(long, value_name = "TURNS_JSON")]
+        diarization: Option<PathBuf>,
     },
     /// Preview a WAV file by streaming to system audio output.
     /// Useful for quick QA without writing intermediate files.

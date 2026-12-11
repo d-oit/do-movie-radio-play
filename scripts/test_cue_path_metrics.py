@@ -8,7 +8,11 @@ refused to narrate.
 
 import sys
 
-from evaluate_cue_path import evaluate, subtract
+import json
+import tempfile
+from pathlib import Path
+
+from evaluate_cue_path import evaluate, load_separation_speech, subtract
 
 FAILURES: list[str] = []
 
@@ -49,6 +53,41 @@ def main() -> int:
     # Without a timeline the mode is labelled as an upper bound, not the shipped path.
     legacy = evaluate(truth, cues, 10.0, 0.0, 1000)
     check("legacy mode label", legacy["scoring_mode"], "cue_only_upper_bound")
+
+    # Separation veto: the detector wrongly narrates dialogue 0-2 s, but the
+    # vocals stem hears speech at 0-2 s and removes it from the windows.
+    base = evaluate(truth, cues, 10.0, 0.0, 1000, None, wrong)
+    sep = [(0.0, 2.0)]
+    scored = evaluate(truth, cues, 10.0, 0.0, 1000, None, wrong, sep)
+    check("separation mode label", scored["scoring_mode"], "detector_cues_separation")
+    check("separation removes the leak", scored["narration_on_dialogue_ms"], 0.0)
+    check("separation leak ratio", scored["dialogue_leak_ratio"], 0.0)
+    # Cue-only windows were 0-3 s plus 6-10 s; vocals cut 0-2 s of them.
+    check("separation narration windows", scored["narration_window_ms"], 5000.0)
+    check("separation vetoed time", scored["separation_vetoed_ms"], 2000.0)
+    check("cue veto stays cue-only", scored["cue_vetoed_ms"], base["cue_vetoed_ms"])
+    check("narratable is unchanged", scored["narratable_ms"], base["narratable_ms"])
+    check("default mode label unchanged", base["scoring_mode"], "detector_plus_cues")
+    check("default has no separation key", "separation_vetoed_ms" in base, False)
+
+    # Vocals overlapping a cue must not be double counted.
+    overlap = evaluate(truth, cues, 10.0, 0.0, 1000, None, wrong, [(3.0, 4.5)])
+    check("overlap with cue counts once", overlap["separation_vetoed_ms"], 0.0)
+    check("overlap leaves windows alone", overlap["narration_window_ms"], 7000.0)
+
+    try:
+        evaluate(truth, cues, 10.0, 0.0, 1000, None, None, sep)
+        FAILURES.append("separation without a detector should raise")
+    except ValueError:
+        pass
+
+    with tempfile.TemporaryDirectory() as tmp:
+        track = Path(tmp) / "vocals.json"
+        track.write_text(
+            json.dumps({"speech_spans_ms": [[1000, 2000], [1500, 3000], [5, 5]]}),
+            encoding="utf-8",
+        )
+        check("separation loader merges", load_separation_speech(track), [(1.0, 3.0)])
 
     if FAILURES:
         print("cue-path metric tests failed:", file=sys.stderr)

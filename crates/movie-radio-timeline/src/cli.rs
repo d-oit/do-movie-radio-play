@@ -313,6 +313,9 @@ pub enum Commands {
         /// Min VAD evidence for a derived cue (default 0.1; env MRPLAY_DERIVED_CUE_EVIDENCE_FLOOR).
         #[arg(long)]
         derived_cue_evidence_floor: Option<f32>,
+        /// Opt-in vocal-separation track (`scripts/research/demucs_vocals.py` JSON); vocals it finds veto narration gaps.
+        #[arg(long)]
+        separation_track: Option<PathBuf>,
     },
     /// Preview a WAV file by streaming to system audio output.
     /// Useful for quick QA without writing intermediate files.

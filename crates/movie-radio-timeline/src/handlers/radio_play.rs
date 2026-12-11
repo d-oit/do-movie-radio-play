@@ -28,6 +28,7 @@ pub struct RadioPlayOptions {
     pub mastering_profile: Option<String>,
     pub derived_cue_pad_ms: Option<u64>,
     pub derived_cue_evidence_floor: Option<f32>,
+    pub separation_track: Option<PathBuf>,
 }
 
 fn default_vad_engine(
@@ -80,6 +81,11 @@ pub fn handle_radio_play(movie: PathBuf, opts: RadioPlayOptions) -> Result<()> {
     ctx.learning_db_path = opts.learning_db;
     ctx.no_learn = opts.no_learn;
     ctx.gap_confidence = opts.gap_confidence;
+    ctx.separation = opts
+        .separation_track
+        .as_deref()
+        .map(movie_radio_types::SeparationTrack::load)
+        .transpose()?;
     if let Some(profile) = &opts.mastering_profile {
         if movie_radio_render::mastering::MasteringProfile::from_name(profile).is_none() {
             bail!(

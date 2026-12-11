@@ -33,3 +33,9 @@ async fn fallback_run_ids_are_unique_within_one_second() {
     .expect("open db");
     assert_eq!(db.get_run_traces(10).await.expect("traces").len(), 2);
 }
+
+#[test]
+fn separation_veto_is_off_by_default() {
+    let ctx = PipelineContext::new(PathBuf::from("m.mkv"), PathBuf::from("out.wav"));
+    assert!(ctx.separation.is_none());
+}

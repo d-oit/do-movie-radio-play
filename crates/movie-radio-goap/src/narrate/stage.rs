@@ -9,10 +9,12 @@ use std::sync::Arc;
 use anyhow::Result;
 use movie_radio_pipeline::narrator::build_narrator_backend;
 use movie_radio_types::{
-    parse_narrator_style, NarratorConfig, NarratorParams, TimelineOutput, VisualGap,
+    parse_narrator_style, DiarizationTrack, NarratorConfig, NarratorParams, TimelineOutput,
+    VisualGap,
 };
 
 use super::llm::{self, LlmNarrationReport, LlmNarrator, ProviderBackend, PROMPT_VERSION};
+use super::speakers::attach_speaker_context;
 use super::visual::{VisualNarrationReport, VisualNarrator};
 use super::{NarrationEvidence, NarrationGenerator, NarrationScript};
 
@@ -29,6 +31,32 @@ pub async fn generate(
     movie_path: &Path,
     timeline: &TimelineOutput,
     gaps: &[VisualGap],
+    diarization: Option<&DiarizationTrack>,
+) -> Result<NarrationStageOutcome> {
+    let mut outcome = select_and_generate(
+        generator,
+        config,
+        known_characters,
+        movie_path,
+        timeline,
+        gaps,
+        diarization,
+    )
+    .await?;
+    if let Some(track) = diarization {
+        attach_speaker_context(&mut outcome.scripts, track);
+    }
+    Ok(outcome)
+}
+
+async fn select_and_generate(
+    generator: &NarrationGenerator,
+    config: &NarratorConfig,
+    known_characters: &[String],
+    movie_path: &Path,
+    timeline: &TimelineOutput,
+    gaps: &[VisualGap],
+    diarization: Option<&DiarizationTrack>,
 ) -> Result<NarrationStageOutcome> {
     if config.visual.provider != "none" {
         return generate_visual(
@@ -42,7 +70,7 @@ pub async fn generate(
         .await;
     }
     if config.llm.enabled || llm_credential_present(config) {
-        return generate_llm(generator, config, timeline, gaps).await;
+        return generate_llm(generator, config, timeline, gaps, diarization).await;
     }
     Ok(NarrationStageOutcome {
         scripts: generator.generate(timeline, gaps)?,
@@ -102,6 +130,7 @@ async fn generate_llm(
     config: &NarratorConfig,
     timeline: &TimelineOutput,
     gaps: &[VisualGap],
+    diarization: Option<&DiarizationTrack>,
 ) -> Result<NarrationStageOutcome> {
     let model = configured_model(config);
     let backend = match build_narrator_backend(config) {
@@ -131,8 +160,16 @@ async fn generate_llm(
     let params = narrator_params(config, &generator.language);
     let provider = Arc::new(ProviderBackend::new(backend, &config.backend, &model));
     let narrator = LlmNarrator::new(provider, config.llm.max_attempts);
-    let outcome =
-        llm::generate_scripts(generator, &narrator, &config.style, &params, timeline, gaps).await?;
+    let outcome = llm::generate_scripts(
+        generator,
+        &narrator,
+        &config.style,
+        &params,
+        timeline,
+        gaps,
+        diarization,
+    )
+    .await?;
     Ok(NarrationStageOutcome {
         scripts: outcome.scripts,
         visual_report: None,
@@ -272,6 +309,7 @@ mod stage_tests {
             Path::new("unused.mkv"),
             &timeline(),
             &[gap()],
+            None,
         )
         .await
         .expect("stage outcome");

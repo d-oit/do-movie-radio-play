@@ -10,10 +10,10 @@ feature-depth = 1
 
 [advisories]
 version = 2
-ignore = [
-  "RUSTSEC-2025-0119",  # number_prefix unmaintained — transitive dep of candle
-  "RUSTSEC-2024-0436",  # paste unmaintained — transitive dep of tokenizers
-]
+# Keep this list empty: stale suppressions create policy drift and
+# cargo-deny reports them when an ignored advisory no longer matches.
+ignore = []
+unused-ignored-advisory = "deny"
 
 [licenses]
 version = 2

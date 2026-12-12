@@ -13,7 +13,7 @@ use std::path::Path;
 
 use crate::narrate::NarrationScript;
 use crate::PipelineContext;
-use movie_radio_pipeline::pipeline::decode::decode_audio;
+use movie_radio_pipeline::pipeline::decode::decode_audio_to_raw_f32;
 use movie_radio_types::GapAnalysisOutput;
 use movie_radio_verification::VerificationReport;
 
@@ -150,9 +150,9 @@ pub fn restore_stage_artifacts(
     match stage.name {
         "decode_audio" => {
             let path = artifact_path(artifacts, "decoded_audio")?;
-            let (samples, sample_rate) = read_wav(path)?;
+            let (audio, sample_rate) = crate::OriginalAudio::from_wav(path)?;
             ctx.sample_rate = sample_rate;
-            ctx.original_audio = Some(crate::OriginalAudio::from_samples(&samples)?);
+            ctx.original_audio = Some(audio);
         }
         "analyze_speech" => {
             ctx.timeline = Some(read_json(artifact_path(artifacts, "timeline")?)?);
@@ -170,16 +170,18 @@ pub fn restore_stage_artifacts(
             restore_narration(ctx, artifacts)?;
         }
         "assemble_radio_play" => {
+            // Restored mixes live in a raw spool file, like a fresh run's.
             match artifacts.get("assembled_mix") {
                 Some(path) => {
-                    let (samples, sample_rate) = read_wav(Path::new(path))?;
+                    let (file, sample_rate) = crate::original_audio::spool_wav(Path::new(path))?;
                     ctx.sample_rate = sample_rate;
-                    ctx.assembled_audio = Some(samples);
+                    ctx.assembled_mix = Some(file);
                 }
                 None => {
                     let path = artifact_path(artifacts, "deliverable")?;
-                    let (samples, _) = decode_audio(path, ctx.sample_rate)?;
-                    ctx.assembled_audio = Some(samples);
+                    let file = tempfile::NamedTempFile::new().context("create mix spool")?;
+                    decode_audio_to_raw_f32(path, ctx.sample_rate, file.path())?;
+                    ctx.assembled_mix = Some(file);
                 }
             }
             if let Some(path) = artifacts.get("sfx_assets") {

@@ -11,6 +11,7 @@ pub mod metrics;
 pub mod narrator_types;
 pub mod provider_registry;
 pub mod segment;
+pub mod separation;
 pub mod sfx_types;
 pub mod validation;
 pub mod voice_clone;
@@ -39,6 +40,7 @@ pub use provider_registry::{ProviderEntry, ProviderRegistry};
 pub use segment::{
     AiVoiceOutput, GapAnalysisOutput, GapTrend, Segment, SegmentKind, TimelineOutput, VisualGap,
 };
+pub use separation::SeparationTrack;
 pub use sfx_types::{
     AiGenerateConfig, FreesoundConfig, LocalSfxConfig, MissingSfxPolicy, SfxAssetProvenance,
     SfxCandidate, SfxLicense, SfxProviderCapabilities, SfxQuery, SfxTransformation, SfxTrigger,

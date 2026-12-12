@@ -1,7 +1,7 @@
 //! The per-run pipeline context: decoded audio, timeline, narration, and the
 //! artifacts later stages read and update.
 
-use movie_radio_types::{AnalysisConfig, GapAnalysisOutput, TimelineOutput};
+use movie_radio_types::{AnalysisConfig, GapAnalysisOutput, SeparationTrack, TimelineOutput};
 use movie_radio_verification::VerificationReport;
 use std::path::PathBuf;
 
@@ -69,6 +69,8 @@ pub struct PipelineContext {
     /// Minimum VAD evidence a derived cue must carry (`--min-vad-evidence`
     /// of `scripts/transcribe_cues.py`). Applied when cues are derived.
     pub derived_cue_evidence_floor: f32,
+    /// Opt-in vocal-separation track; vocals it finds veto narration gaps.
+    pub separation: Option<SeparationTrack>,
     /// Prebuilt synthesizer chain for tests and offline runs.
     pub voice_orchestrator: Option<std::sync::Arc<movie_radio_voice::voice::SynthesisOrchestrator>>,
     /// Narrator configuration, known characters and the visual review report.
@@ -111,6 +113,7 @@ impl PipelineContext {
             subtitles_derived: false,
             derived_cue_pad_ms: DEFAULT_DERIVED_CUE_PAD_MS,
             derived_cue_evidence_floor: DEFAULT_DERIVED_CUE_EVIDENCE_FLOOR,
+            separation: None,
             voice_orchestrator: None,
             visual: crate::narrate::visual::VisualPipelineState::default(),
             diarization: None,

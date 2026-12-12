@@ -43,6 +43,13 @@ impl OriginalAudio {
         Ok(Self { file, source })
     }
 
+    /// Spools a WAV artifact to disk without loading it whole; returns the
+    /// audio and the WAV's sample rate.
+    pub fn from_wav(path: &Path) -> Result<(Self, u32)> {
+        let (file, sample_rate) = spool_wav(path)?;
+        Ok((Self::from_file(file)?, sample_rate))
+    }
+
     pub fn path(&self) -> &Path {
         self.file.path()
     }
@@ -66,6 +73,44 @@ impl SampleSource for OriginalAudio {
     }
 }
 
+/// Streams an integer or float WAV into a temp file of mono-interleaved
+/// little-endian `f32` samples, scaled like a full `read_wav`.
+pub(crate) fn spool_wav(path: &Path) -> Result<(tempfile::NamedTempFile, u32)> {
+    const BLOCK: usize = 1 << 18;
+    let mut reader =
+        hound::WavReader::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    let spec = reader.spec();
+    let mut file = tempfile::NamedTempFile::new().context("create spool file")?;
+    let mut bytes = Vec::with_capacity(BLOCK * 4);
+    let mut flush = |bytes: &mut Vec<u8>| -> Result<()> {
+        file.write_all(bytes)?;
+        bytes.clear();
+        Ok(())
+    };
+    match spec.sample_format {
+        hound::SampleFormat::Int => {
+            let scale = (1_i64 << (spec.bits_per_sample - 1)) as f32;
+            for sample in reader.samples::<i32>() {
+                bytes.extend_from_slice(&(sample? as f32 / scale).to_le_bytes());
+                if bytes.len() >= BLOCK * 4 {
+                    flush(&mut bytes)?;
+                }
+            }
+        }
+        hound::SampleFormat::Float => {
+            for sample in reader.samples::<f32>() {
+                bytes.extend_from_slice(&sample?.to_le_bytes());
+                if bytes.len() >= BLOCK * 4 {
+                    flush(&mut bytes)?;
+                }
+            }
+        }
+    }
+    flush(&mut bytes)?;
+    file.flush()?;
+    Ok((file, spec.sample_rate))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,5 +125,29 @@ mod tests {
         assert_eq!(out, samples[10..20]);
         audio.read_window(90, 500, &mut out).expect("clamped");
         assert_eq!(out, samples[90..]);
+    }
+
+    #[test]
+    fn wav_spool_matches_full_read() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("x.wav");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 8000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(&path, spec).expect("wav");
+        let ints: Vec<i16> = (0..1000).map(|i| (i * 31 - 15000) as i16).collect();
+        for s in &ints {
+            writer.write_sample(*s).expect("sample");
+        }
+        writer.finalize().expect("finalize");
+        let (audio, rate) = OriginalAudio::from_wav(&path).expect("spool");
+        assert_eq!(rate, 8000);
+        let expected: Vec<f32> = ints.iter().map(|&v| v as f32 / 32768.0).collect();
+        let mut out = Vec::new();
+        audio.read_window(0, audio.len(), &mut out).expect("read");
+        assert_eq!(out, expected);
     }
 }

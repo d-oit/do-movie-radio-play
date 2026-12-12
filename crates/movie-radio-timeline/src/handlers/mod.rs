@@ -18,6 +18,7 @@ pub mod radio_play;
 pub mod report;
 pub mod review_feedback;
 pub mod sfx;
+pub mod tagging;
 pub mod validate;
 
 pub use extract::{handle_bench, handle_extract, handle_gen_fixtures};

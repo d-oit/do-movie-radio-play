@@ -8,7 +8,7 @@ use movie_radio_learning::adaptive_thresholds::{
     record_verification_result, save_learning_state,
 };
 use movie_radio_learning::database::LearningDb;
-use movie_radio_pipeline::pipeline::decode::decode_audio;
+use movie_radio_pipeline::pipeline::decode::decode_audio_to_raw_f32;
 use movie_radio_types::SegmentKind;
 use movie_radio_verification::{
     verify_audio_preservation_sources, verify_timeline, PreservationConfig, RawF32Source, TimeRange,
@@ -251,19 +251,22 @@ impl VerifyQuality {
         if !ctx.output_path.exists() {
             anyhow::bail!("assembled output missing: {}", ctx.output_path.display());
         }
-        let (output, output_rate) =
-            decode_audio(&ctx.output_path, ctx.sample_rate).with_context(|| {
-                format!(
-                    "assembled output failed to decode: {}",
-                    ctx.output_path.display()
-                )
-            })?;
-        if output.is_empty() {
+        // Only the length is needed, so spool the decode instead of holding it.
+        let spool = tempfile::NamedTempFile::new().context("create decode spool")?;
+        let output_len = decode_audio_to_raw_f32(&ctx.output_path, ctx.sample_rate, spool.path())
+            .with_context(|| {
+            format!(
+                "assembled output failed to decode: {}",
+                ctx.output_path.display()
+            )
+        })?;
+        let output_rate = ctx.sample_rate;
+        if output_len == 0 {
             anyhow::bail!("assembled output decodes to zero samples");
         }
         if let Some(original) = &ctx.original_audio {
             let original_duration = original.len() as f64 / f64::from(ctx.sample_rate);
-            let output_duration = output.len() as f64 / f64::from(output_rate);
+            let output_duration = output_len as f64 / f64::from(output_rate);
             if !durations_within_tolerance(original_duration, output_duration, 0.10) {
                 anyhow::bail!(
                     "assembled output duration {output_duration:.2}s deviates from original {original_duration:.2}s by more than 10%"

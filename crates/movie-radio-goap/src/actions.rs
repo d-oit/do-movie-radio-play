@@ -11,7 +11,10 @@ pub use assemble_action::AssembleRadioPlay;
 pub use synthesize::SynthesizeNarrator;
 pub use verify::{ApplyLearnings, VerifyQuality};
 
-use crate::gaps::{split_gap_windows, subtract_cues, GapIdentifier, MAX_NARRATION_WINDOW_MS};
+use crate::gaps::{
+    split_gap_windows, subtract_cues, veto_separation_speech, GapIdentifier,
+    MAX_NARRATION_WINDOW_MS,
+};
 use crate::narrate::NarrationGenerator;
 use crate::{Action, PipelineContext, WorldState};
 use movie_radio_pipeline::pipeline::chunked::extract_timeline_from_raw_f32;
@@ -161,6 +164,18 @@ impl Action for IdentifyVisualGaps {
                 kept
             }
             None => gap_analysis.gaps.clone(),
+        };
+        let clear_gaps = match ctx.separation.as_ref() {
+            Some(track) => {
+                let kept = veto_separation_speech(&clear_gaps, track, MIN_WINDOW_MS);
+                info!(
+                    before = clear_gaps.len(),
+                    after = kept.len(),
+                    "gaps clipped against separated vocals"
+                );
+                kept
+            }
+            None => clear_gaps,
         };
         let mut windows = split_gap_windows(&clear_gaps, MAX_NARRATION_WINDOW_MS);
         if let Some(source) = ctx.original_audio.as_ref() {

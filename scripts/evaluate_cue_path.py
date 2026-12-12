@@ -146,6 +146,24 @@ def _load_segments(path: Path, kind: str) -> list[tuple[float, float]]:
     return merge(spans)
 
 
+def load_separation_speech(path: Path) -> list[tuple[float, float]]:
+    """Vocal spans from a `demucs_vocals.py` track, in seconds."""
+    payload = load_json(path)
+    raw = payload.get("speech_spans_ms")
+    if not isinstance(raw, list):
+        raise ValueError(f"{path}: no 'speech_spans_ms' list")
+    spans = []
+    for item in raw:
+        if (
+            isinstance(item, list)
+            and len(item) == 2
+            and all(isinstance(v, (int, float)) for v in item)
+            and item[1] > item[0]
+        ):
+            spans.append((item[0] / 1000, item[1] / 1000))
+    return merge(spans)
+
+
 def wilson(k: int, n: int, z: float = 1.96) -> dict:
     if n <= 0:
         return {"p": 0.0, "lo": 0.0, "hi": 0.0, "n": 0}
@@ -171,7 +189,10 @@ def evaluate(
     short_utterance_ms: int,
     truth_entries: list[tuple[float, float, str]] | None = None,
     detector_non_voice: list[tuple[float, float]] | None = None,
+    separation_speech: list[tuple[float, float]] | None = None,
 ) -> dict:
+    if separation_speech is not None and detector_non_voice is None:
+        raise ValueError("separation scoring needs a detector timeline")
     truth = merge(truth)
     cues = merge(pad_spans(cues, pad_s))
     truth_ms = total(truth) * 1000
@@ -189,12 +210,20 @@ def evaluate(
         credited = merge(detector_non_voice)
         mode = "detector_plus_cues"
     narration = subtract(credited, cues)
+    separation_veto_ms = None
+    if separation_speech is not None:
+        mode = "detector_cues_separation"
+        after_cues_ms = total(narration) * 1000
+        narration = subtract(narration, separation_speech)
+        separation_veto_ms = max(0.0, after_cues_ms - total(narration) * 1000)
     narratable_ms = total(credited) * 1000
     narration_ms = total(narration) * 1000
     leak_ms = total(intersect(truth, narration)) * 1000
     retained_ms = max(0.0, narration_ms - leak_ms)
     leak_denom = narration_ms
-    cue_veto_ms = max(0.0, narratable_ms - narration_ms)
+    cue_veto_ms = max(
+        0.0, narratable_ms - narration_ms - (separation_veto_ms or 0.0)
+    )
 
     truth_segments = len(truth)
     covered_segments = sum(
@@ -218,7 +247,7 @@ def evaluate(
         1 for span in shouted if covered_fraction(span, cues) < 0.5
     )
 
-    return {
+    metrics = {
         "truth_ms": round(truth_ms, 1),
         "cue_ms": round(cue_ms, 1),
         "covered_dialogue_ms": round(covered_ms, 1),
@@ -246,6 +275,9 @@ def evaluate(
         "dialogue_segment_recall": wilson(covered_segments, truth_segments),
         "cue_segment_precision": wilson(true_cue_segments, cue_segments),
     }
+    if separation_veto_ms is not None:
+        metrics["separation_vetoed_ms"] = round(separation_veto_ms, 1)
+    return metrics
 
 
 def cue_details(
@@ -291,6 +323,7 @@ def evaluate_truth_files(
     pad_s: float,
     short_utterance_ms: int,
     detector_non_voice: list[tuple[float, float]] | None = None,
+    separation_speech: list[tuple[float, float]] | None = None,
 ) -> dict:
     per_language = {}
     pooled_truth: list[tuple[float, float]] = []
@@ -301,7 +334,14 @@ def evaluate_truth_files(
         pooled_truth.extend(spans)
         pooled_entries.extend(entries)
         per_language[item.get("language", "und")] = evaluate(
-            spans, cues, total_s, pad_s, short_utterance_ms, entries, detector_non_voice
+            spans,
+            cues,
+            total_s,
+            pad_s,
+            short_utterance_ms,
+            entries,
+            detector_non_voice,
+            separation_speech,
         )
     return {
         "per_language": per_language,
@@ -313,6 +353,7 @@ def evaluate_truth_files(
             short_utterance_ms,
             pooled_entries,
             detector_non_voice,
+            separation_speech,
         ),
     }
 
@@ -439,13 +480,27 @@ def run_film(args: argparse.Namespace) -> int:
         if args.detector_timeline
         else None
     )
+    separation = (
+        load_separation_speech(Path(args.separation_track))
+        if args.separation_track
+        else None
+    )
+    if separation is not None and detector is None:
+        print("error: --separation-track requires --detector-timeline", file=sys.stderr)
+        return 2
     total_s = args.total_ms / 1000
     if total_s <= 0:
         ends = [end for item in truth_files for _, end in parse_srt(Path(item["path"]))]
         ends.extend(end for _, end in cues)
         total_s = max(ends, default=0.0) + 1.0
     scored = evaluate_truth_files(
-        truth_files, cues, total_s, args.pad, args.short_utterance_ms, detector
+        truth_files,
+        cues,
+        total_s,
+        args.pad,
+        args.short_utterance_ms,
+        detector,
+        separation,
     )
     pooled_truth = [
         span for item in truth_files for span in parse_srt(Path(item["path"]))
@@ -458,6 +513,8 @@ def run_film(args: argparse.Namespace) -> int:
         "cue_details": cue_details(pooled_truth, cues, args.pad, args.cue_source),
         **scored,
     }
+    if args.separation_track:
+        payload["separation_track"] = args.separation_track
     write_json(Path(args.output), payload)
     print(json.dumps(payload["pooled"], indent=2, sort_keys=True))
     return 0
@@ -775,6 +832,12 @@ def main() -> int:
         help="timeline JSON; narration windows become its non-voice segments minus cues",
     )
     film.add_argument("--language", default="und")
+    film.add_argument(
+        "--separation-track",
+        default=None,
+        help="demucs_vocals.py JSON; its speech spans are also removed from narration "
+        "windows (needs --detector-timeline)",
+    )
     film.add_argument("--total-ms", type=int, default=0)
     film.add_argument("--pad", type=float, default=0.0)
     film.add_argument("--short-utterance-ms", type=int, default=1000)

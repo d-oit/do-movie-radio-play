@@ -1,5 +1,7 @@
+mod separation;
 mod split;
 mod trend;
+pub use separation::veto_separation_speech;
 pub use split::{split_gap_windows, subtract_cues, MAX_NARRATION_WINDOW_MS};
 pub use trend::{energy_trend, energy_trend_from_source};
 

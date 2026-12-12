@@ -12,6 +12,7 @@ MAX_LINES_AGENTS_MD=150
 - **Timeline Segment**: Identified audio interval classified as speech or non-voice (gap) with confidence scores and acoustic tags.
 - **GOAP Pipeline**: Goal-Oriented Action Planning for automated radio play production (gap detection, narration generation, TTS synthesis, audio mixing).
 - **Active Learning**: SQLite-backed threshold adaptation and profile calibration from user review feedback.
+- **Sound Effects**: Optional offline clip library `assets/sfx/<tag>/<clip>.{wav,mp3,flac,ogg}` layered by per-segment `sfx_trigger`; deterministic selection, no library means unchanged pass-through (README "Sound Effects").
 
 ## Architecture Decisions
 - **Workspace Crates**: Modular Rust workspace separating types, pipeline, TTS voice providers, GOAP planner, learning, verification, render, I/O, validation, and timeline CLI.

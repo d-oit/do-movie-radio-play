@@ -200,3 +200,57 @@ async fn malformed_cached_asset_is_an_explicit_error() -> Result<()> {
     assert!(mgr.render_trigger(&trigger, 16000, None).await.is_err());
     Ok(())
 }
+
+fn wav_with_amplitude(amplitude: f32) -> Vec<u8> {
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 16000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut buf = Vec::new();
+    let mut cursor = std::io::Cursor::new(&mut buf);
+    let mut w = hound::WavWriter::new(&mut cursor, spec).expect("writer");
+    for i in 0..160 {
+        w.write_sample(((i as f32 * 0.1).sin() * amplitude) as i16)
+            .expect("sample");
+    }
+    w.finalize().expect("finalize");
+    buf
+}
+
+fn local_manager(root: &std::path::Path, order: &[(&str, f32)]) -> Result<SfxManager> {
+    for (rel, amplitude) in order {
+        let path = root.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, wav_with_amplitude(*amplitude))?;
+    }
+    let config = movie_radio_types::LocalSfxConfig {
+        root: root.display().to_string(),
+        ..Default::default()
+    };
+    let backend = LocalSfxBackend::new(config)?;
+    Ok(SfxManager::new(vec![Box::new(backend)]))
+}
+
+#[tokio::test]
+async fn local_library_selects_the_same_clip_regardless_of_creation_order() -> Result<()> {
+    // Same stem in two tag folders: only the path can break the tie.
+    let clips = [("rain/hit.wav", 1000.0), ("storm/hit.wav", 2000.0)];
+    let reversed = [clips[1], clips[0]];
+    let (dir_a, dir_b) = (tempfile::tempdir()?, tempfile::tempdir()?);
+    let a = local_manager(dir_a.path(), &clips)?;
+    let b = local_manager(dir_b.path(), &reversed)?;
+    let query = SfxQuery {
+        tags: vec!["hit".to_string()],
+        ..SfxQuery::default()
+    };
+    let (cand_a, bytes_a, _) = a.fetch_best(&query, 16000).await?;
+    let (cand_b, bytes_b, _) = b.fetch_best(&query, 16000).await?;
+    assert_eq!(cand_a.id, cand_b.id);
+    assert_eq!(bytes_a, bytes_b);
+    assert_eq!(bytes_a, wav_with_amplitude(1000.0));
+    Ok(())
+}

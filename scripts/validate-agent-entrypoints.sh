@@ -40,10 +40,14 @@ done
 
 # Check AGENTS.md line count
 AGENTS_LOC=$(wc -l < AGENTS.md)
-if [[ "$AGENTS_LOC" -le 200 ]]; then
-    echo "✅ AGENTS.md length ($AGENTS_LOC) is within the 200 LOC limit."
+MAX_LINES_AGENTS_MD=$(awk -F= '/^MAX_LINES_AGENTS_MD=[0-9]+$/ { print $2; exit }' AGENTS.md)
+if [[ ! "$MAX_LINES_AGENTS_MD" =~ ^[0-9]+$ ]]; then
+    echo "❌ Error: AGENTS.md is missing a numeric MAX_LINES_AGENTS_MD declaration."
+    EXIT_CODE=1
+elif [[ "$AGENTS_LOC" -le "$MAX_LINES_AGENTS_MD" ]]; then
+    echo "✅ AGENTS.md length ($AGENTS_LOC) is within the $MAX_LINES_AGENTS_MD LOC limit."
 else
-    echo "❌ Error: AGENTS.md is too long ($AGENTS_LOC lines). Must be <= 200."
+    echo "❌ Error: AGENTS.md is too long ($AGENTS_LOC lines). Must be <= $MAX_LINES_AGENTS_MD."
     EXIT_CODE=1
 fi
 

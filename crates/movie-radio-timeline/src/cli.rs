@@ -392,7 +392,7 @@ pub enum Commands {
         resume: Option<PathBuf>,
         #[arg(long)]
         dry_run: bool,
-        /// Deliverable path (default: `<run dir>/<input stem>.radio-play.wav`).
+        /// Deliverable path (default: `<work dir>/<input stem>.radio-play.wav`).
         #[arg(long)]
         output: Option<PathBuf>,
         /// Add quality verification (and learning adaptation) stages.

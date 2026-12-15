@@ -46,6 +46,33 @@ pub fn handle_radio_play(movie: PathBuf, opts: RadioPlayOptions) -> Result<()> {
         out.set_extension("radio-play.mp3");
         out
     });
+    {
+        use super::paths::{ensure_no_collisions, ensure_source_output_distinct, Claim};
+        ensure_source_output_distinct(&movie, &output_path)?;
+        let mut claims = vec![
+            Claim {
+                role: "input",
+                path: &movie,
+            },
+            Claim {
+                role: "output",
+                path: &output_path,
+            },
+        ];
+        if let Some(path) = opts.timeline.as_deref() {
+            claims.push(Claim {
+                role: "timeline",
+                path,
+            });
+        }
+        if let Some(path) = opts.subtitles.as_deref() {
+            claims.push(Claim {
+                role: "subtitles",
+                path,
+            });
+        }
+        ensure_no_collisions(&claims)?;
+    }
 
     let mut ctx = PipelineContext::new(movie, output_path);
     // Unique run id up front: same-movie runs started in the same second
@@ -446,6 +473,20 @@ mod tests {
 
         handle_radio_play(movie, opts)?;
         assert!(output_file.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn test_radio_play_rejects_output_colliding_with_source() -> Result<()> {
+        let dir = tempdir()?;
+        let movie = dir.path().join("movie.wav");
+        std::fs::write(&movie, b"source").expect("write source");
+        let opts = RadioPlayOptions {
+            output: Some(movie.clone()),
+            ..Default::default()
+        };
+        let error = handle_radio_play(movie, opts).expect_err("collision must fail");
+        assert!(error.to_string().contains("collides"), "{error}");
         Ok(())
     }
 }

@@ -1,27 +1,39 @@
 //! Input fingerprints and the `--dry-run` execution graph for `produce`.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
 
-use movie_radio_goap::production::{self, fingerprint, input_class, InputIdentity};
-use movie_radio_types::AppConfig;
+use movie_radio_goap::production::{self, file_digest, fingerprint, input_class, InputIdentity};
+use movie_radio_types::{AnalysisConfig, AppConfig, NarratorConfig};
 use movie_radio_voice::config::VoiceSynthesisConfig;
 
+use super::super::cues::{CueOrigin, CueTuning};
 use super::{goal_state, ProduceOptions};
+
+pub(super) struct FingerprintInputs<'a> {
+    pub opts: &'a ProduceOptions,
+    pub input: &'a InputIdentity,
+    pub voice: &'a VoiceSynthesisConfig,
+    pub deliverable: &'a Path,
+    pub timeline: Option<&'a Path>,
+    pub cues: Option<&'a Path>,
+    pub cue_origin: CueOrigin,
+    pub tuning: CueTuning,
+    pub config: &'a AppConfig,
+    pub analysis: &'a AnalysisConfig,
+    pub narrator: &'a NarratorConfig,
+    pub known_characters: &'a [String],
+}
 
 /// Per-input-class hashes, so a stage is reused while the classes it does not
 /// read stay unchanged.
-pub(super) fn run_fingerprints(
-    opts: &ProduceOptions,
-    input: &InputIdentity,
-    voice: &VoiceSynthesisConfig,
-    deliverable: &Path,
-    cues: Option<&Path>,
-    cfg: &AppConfig,
-    analysis: &movie_radio_types::AnalysisConfig,
-) -> Result<BTreeMap<String, String>> {
+pub(super) fn run_fingerprints(inputs: &FingerprintInputs<'_>) -> Result<BTreeMap<String, String>> {
+    let opts = inputs.opts;
+    let input = inputs.input;
+    let voice = inputs.voice;
+    let deliverable = inputs.deliverable;
+    let cfg = inputs.config;
     let mut map = BTreeMap::new();
     let source = format!(
         "{}|{}|{}",
@@ -31,12 +43,28 @@ pub(super) fn run_fingerprints(
         input_class::SOURCE.to_string(),
         fingerprint(&[("source", source)]),
     );
-    let cues_label = match cues {
-        Some(path) => match fs::metadata(path) {
-            Ok(meta) => format!("{}|{}", path.display(), meta.len()),
-            Err(_) => format!("{}|missing", path.display()),
-        },
+    let timeline_label = match inputs.timeline {
+        Some(path) => format!(
+            "{}|{}",
+            path.display(),
+            file_digest(path)
+                .with_context(|| format!("cannot hash supplied timeline: {}", path.display()))?
+        ),
         None => "none".to_string(),
+    };
+    map.insert(
+        input_class::TIMELINE.to_string(),
+        fingerprint(&[("timeline", timeline_label)]),
+    );
+    let cues_label = match inputs.cues {
+        Some(path) => format!(
+            "origin={}|{}|{}",
+            inputs.cue_origin.as_str(),
+            path.display(),
+            file_digest(path)
+                .with_context(|| format!("cannot hash dialogue cues: {}", path.display()))?
+        ),
+        None => format!("origin={}", inputs.cue_origin.as_str()),
     };
     map.insert(
         input_class::CUES.to_string(),
@@ -44,21 +72,33 @@ pub(super) fn run_fingerprints(
     );
     map.insert(
         input_class::ANALYSIS.to_string(),
-        fingerprint(&[("analysis", analysis_label(analysis))]),
+        fingerprint(&[("analysis", analysis_label(inputs.analysis))]),
     );
     map.insert(
         input_class::GAPS.to_string(),
         fingerprint(&[(
             "gaps",
             format!(
-                "confidence={:?} no_auto_cues={}",
-                opts.gap_confidence, opts.no_auto_cues
+                "confidence={:?} no_auto_cues={} derived_pad_ms={} evidence_floor={:?} origin={}",
+                opts.gap_confidence,
+                opts.no_auto_cues,
+                inputs.tuning.pad_ms,
+                inputs.tuning.evidence_floor,
+                inputs.cue_origin.as_str()
             ),
         )]),
     );
+    let narrator_label = serde_json::to_string(inputs.narrator)?;
+    let characters_label = serde_json::to_string(inputs.known_characters)?;
     map.insert(
         input_class::NARRATION.to_string(),
-        fingerprint(&[("narration", format!("lang={}", voice.language))]),
+        fingerprint(&[(
+            "narration",
+            format!(
+                "lang={}|narrator={}|characters={}",
+                voice.language, narrator_label, characters_label
+            ),
+        )]),
     );
     map.insert(
         input_class::VOICE.to_string(),
@@ -93,18 +133,19 @@ pub(super) fn run_fingerprints(
         fingerprint(&[(
             "verification",
             format!(
-                "verify={} mastering={}",
+                "verify={} mastering={} no_learn={}",
                 opts.verify_quality,
                 opts.mastering_profile
                     .as_deref()
-                    .unwrap_or(movie_radio_render::mastering::DEFAULT_PROFILE)
+                    .unwrap_or(movie_radio_render::mastering::DEFAULT_PROFILE),
+                opts.no_learn
             ),
         )]),
     );
     Ok(map)
 }
 
-fn analysis_label(cfg: &movie_radio_types::AnalysisConfig) -> String {
+fn analysis_label(cfg: &AnalysisConfig) -> String {
     format!(
         "sr={} frame={} hangover={} merge={} min_speech={} min_non_voice={} \
          max_non_voice={:?} energy={} delta={} engine={}",

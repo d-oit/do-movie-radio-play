@@ -14,21 +14,28 @@ use tracing::{info, warn};
 
 use movie_radio_goap::production::{self, artifacts, identify_input, Checkpoint, InputIdentity};
 use movie_radio_goap::{PipelineContext, WorldState};
-use movie_radio_types::AppConfig;
+use movie_radio_types::{AnalysisConfig, AppConfig};
 use movie_radio_voice::config::VoiceSynthesisConfig;
+
+use super::cues::{CueOrigin, CueTuning};
 
 mod graph;
 mod observer;
+mod validation;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_resume;
+#[cfg(test)]
+mod tests_workflow;
 
-use graph::{print_graph, run_fingerprints};
+use graph::{print_graph, run_fingerprints, FingerprintInputs};
 use observer::{ensure_complete, print_summary, CheckpointObserver};
+use validation::{effective_analysis_config, known_characters, validate_paths, validate_write_set};
 
 const CHECKPOINT_FILE: &str = "checkpoint.json";
 const LEARNING_STATE_FILE: &str = "learning_state.json";
-
 /// Options for a `produce` run.
 #[derive(Debug, Default, Clone)]
 pub struct ProduceOptions {
@@ -78,20 +85,45 @@ pub(crate) fn run_produce(
         .clone()
         .unwrap_or_else(|| run_dir.join(CHECKPOINT_FILE));
     let deliverable = deliverable_path(&opts, &run_dir);
+    let tuning =
+        super::cues::resolve_cue_tuning(opts.derived_cue_pad_ms, opts.derived_cue_evidence_floor)?;
+    validate_write_set(&opts, &run_dir, &checkpoint_path, &deliverable, tuning)?;
+    tracing::info!(
+        pad_ms = tuning.pad_ms,
+        evidence_floor = tuning.evidence_floor,
+        "derived-cue tuning"
+    );
     let input = identify_input(&opts.input)?;
     let voice = build_voice_config(&opts);
     let goal = goal_state(&opts);
+    let analysis = effective_analysis_config(cfg);
+    let cache = run_dir.join("cues.srt");
 
     if opts.dry_run {
-        let fingerprints = run_fingerprints(
-            &opts,
-            &input,
-            &voice,
-            &deliverable,
-            None,
-            cfg,
-            &movie_radio_types::AnalysisConfig::default(),
-        )?;
+        let preview = super::cues::preview_cues(
+            &opts.input,
+            opts.subtitles.as_deref(),
+            opts.language.as_deref(),
+            &cache,
+            !opts.no_auto_cues,
+            tuning.evidence_floor,
+        );
+        let known_characters = known_characters(cfg);
+        let fingerprint_inputs = FingerprintInputs {
+            opts: &opts,
+            input: &input,
+            voice: &voice,
+            deliverable: &deliverable,
+            timeline: opts.timeline.as_deref(),
+            cues: preview.cues.as_ref().map(|cues| cues.path.as_path()),
+            cue_origin: preview.origin,
+            tuning,
+            config: cfg,
+            analysis: &analysis,
+            narrator: &cfg.narrator,
+            known_characters: &known_characters,
+        };
+        let fingerprints = run_fingerprints(&fingerprint_inputs)?;
         print_graph(
             &opts,
             &run_dir,
@@ -106,23 +138,31 @@ pub(crate) fn run_produce(
     fs::create_dir_all(&run_dir)
         .with_context(|| format!("cannot create run directory {}", run_dir.display()))?;
 
-    let mut ctx = build_context(
+    let (mut ctx, cue_origin) = build_context(
         &opts,
         &run_dir,
         deliverable.clone(),
         voice.clone(),
         cfg,
+        &analysis,
+        tuning,
         voice_orchestrator,
     )?;
-    let fingerprints = run_fingerprints(
-        &opts,
-        &input,
-        &voice,
-        &deliverable,
-        ctx.subtitles_path.as_deref(),
-        cfg,
-        &ctx.config,
-    )?;
+    let fingerprint_inputs = FingerprintInputs {
+        opts: &opts,
+        input: &input,
+        voice: &voice,
+        deliverable: &deliverable,
+        timeline: opts.timeline.as_deref(),
+        cues: ctx.subtitles_path.as_deref(),
+        cue_origin,
+        tuning,
+        config: cfg,
+        analysis: &ctx.config,
+        narrator: &cfg.narrator,
+        known_characters: &ctx.visual.known_characters,
+    };
+    let fingerprints = run_fingerprints(&fingerprint_inputs)?;
     write_run_metadata(&run_dir, &ctx, &fingerprints, &goal, cfg)?;
     let mut checkpoint = open_checkpoint(&checkpoint_path, input, fingerprints.clone())?;
     let start = restore_reusable(&mut ctx, &mut checkpoint, &fingerprints, &goal);
@@ -298,24 +338,6 @@ fn goal_state(opts: &ProduceOptions) -> WorldState {
     }
 }
 
-fn validate_paths(opts: &ProduceOptions) -> Result<()> {
-    let candidates = [
-        ("input", Some(&opts.input)),
-        ("output", opts.output.as_ref()),
-        ("resume", opts.resume.as_ref()),
-        ("timeline", opts.timeline.as_ref()),
-        ("subtitles", opts.subtitles.as_ref()),
-    ];
-    for (field, path) in candidates {
-        if let Some(path) = path {
-            if path.to_string_lossy().contains("..") {
-                bail!("{field} path must not contain ..");
-            }
-        }
-    }
-    Ok(())
-}
-
 fn run_dir(opts: &ProduceOptions) -> PathBuf {
     if let Some(resume) = &opts.resume {
         return resume
@@ -323,23 +345,13 @@ fn run_dir(opts: &ProduceOptions) -> PathBuf {
             .filter(|p| !p.as_os_str().is_empty())
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     }
-    if let Some(parent) = opts
-        .output
-        .as_ref()
-        .and_then(|o| o.parent())
-        .filter(|p| !p.as_os_str().is_empty())
-    {
-        return parent.to_path_buf();
-    }
-    let stem = opts
-        .input
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("out");
-    opts.input
+    let source = opts.output.as_ref().unwrap_or(&opts.input);
+    let parent = source
         .parent()
-        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
-        .join(format!("produce_{stem}"))
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    let stem = source.file_stem().and_then(|s| s.to_str()).unwrap_or("out");
+    parent.join(format!("produce_{stem}"))
 }
 
 fn deliverable_path(opts: &ProduceOptions, run_dir: &Path) -> PathBuf {
@@ -367,13 +379,16 @@ fn build_context(
     deliverable: PathBuf,
     voice: VoiceSynthesisConfig,
     cfg: &AppConfig,
+    analysis: &AnalysisConfig,
+    tuning: CueTuning,
     voice_orchestrator: Option<std::sync::Arc<movie_radio_voice::voice::SynthesisOrchestrator>>,
-) -> Result<PipelineContext> {
+) -> Result<(PipelineContext, CueOrigin)> {
     let mut ctx = PipelineContext::new(opts.input.clone(), deliverable);
+    ctx.config = analysis.clone();
     ctx.run_id = Some(movie_radio_goap::fallback_run_id(&ctx.movie_path));
     ctx.voice_config = Some(voice);
     ctx.visual.narrator_config = Some(cfg.narrator.clone());
-    ctx.visual.known_characters = cfg.characters.iter().map(|c| c.name.clone()).collect();
+    ctx.visual.known_characters = known_characters(cfg);
     ctx.voice_orchestrator = voice_orchestrator;
     ctx.gap_confidence = opts.gap_confidence;
     ctx.no_learn = opts.no_learn;
@@ -387,22 +402,14 @@ fn build_context(
         ctx.mastering_profile = profile.clone();
     }
     ctx.learning_state_path = Some(run_dir.join(LEARNING_STATE_FILE));
-    ctx.config.sound_effects = Some(cfg.sound_effects.clone());
     if let Some(timeline) = &opts.timeline {
         info!(timeline = %timeline.display(), "using provided timeline");
         ctx.timeline = Some(movie_radio_io::json::read_timeline(timeline)?);
     }
-    let tuning =
-        super::cues::resolve_cue_tuning(opts.derived_cue_pad_ms, opts.derived_cue_evidence_floor)?;
-    tracing::info!(
-        pad_ms = tuning.pad_ms,
-        evidence_floor = tuning.evidence_floor,
-        "derived-cue tuning"
-    );
     ctx.derived_cue_pad_ms = tuning.pad_ms;
     ctx.derived_cue_evidence_floor = tuning.evidence_floor;
     let cache = run_dir.join("cues.srt");
-    let cues = super::cues::resolve_cues(
+    let resolved = super::cues::resolve_cues_detailed(
         &ctx.movie_path,
         opts.subtitles.clone(),
         opts.language.as_deref(),
@@ -410,9 +417,9 @@ fn build_context(
         !opts.no_auto_cues,
         tuning.evidence_floor,
     );
-    ctx.subtitles_derived = cues.as_ref().is_some_and(|c| c.derived);
-    ctx.subtitles_path = cues.map(|c| c.path);
-    Ok(ctx)
+    ctx.subtitles_derived = resolved.cues.as_ref().is_some_and(|c| c.derived);
+    ctx.subtitles_path = resolved.cues.map(|c| c.path);
+    Ok((ctx, resolved.origin))
 }
 
 fn open_checkpoint(
@@ -430,6 +437,14 @@ fn open_checkpoint(
             return Ok(Checkpoint::fresh(input, fingerprints));
         }
     };
+    if checkpoint.schema_version != movie_radio_goap::production::checkpoint::SCHEMA_VERSION {
+        warn!(
+            found = checkpoint.schema_version,
+            expected = movie_radio_goap::production::checkpoint::SCHEMA_VERSION,
+            "incompatible checkpoint schema; starting a fresh run"
+        );
+        return Ok(Checkpoint::fresh(input, fingerprints));
+    }
     if checkpoint.input != input {
         warn!("source media changed since the checkpoint; re-running every stage");
         return Ok(Checkpoint::fresh(input, fingerprints));
@@ -452,6 +467,11 @@ fn restore_reusable(
     let mut start = WorldState::default();
     for stage in production::STAGES {
         if !required.contains(&stage.name) {
+            if checkpoint.stages.contains_key(stage.name)
+                && !checkpoint.is_stage_valid(stage, fingerprints)
+            {
+                checkpoint.invalidate_from(stage.name);
+            }
             checkpoint.record_outcome(stage.name, "skipped: not required by this run");
             continue;
         }
@@ -475,5 +495,6 @@ fn restore_reusable(
         checkpoint.invalidate_from(stage.name);
         break;
     }
+    checkpoint.fingerprints = fingerprints.clone();
     start
 }

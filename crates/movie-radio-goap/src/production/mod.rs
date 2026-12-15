@@ -16,7 +16,10 @@ pub mod manifest;
 
 pub use crate::orchestrator::StageObserver;
 pub use artifacts::{persist_stage_artifacts, restore_stage_artifacts};
-pub use checkpoint::{fingerprint, identify_input, Checkpoint, InputIdentity, StageRecord};
+pub use checkpoint::{
+    file_digest, fingerprint, identify_input, ArtifactIntegrity, Checkpoint, InputIdentity,
+    StageRecord,
+};
 pub use manifest::{
     build_manifest, write_credits, write_manifest_and_report, write_run_metadata, RunManifest,
     RunMetadata, SFX_ASSETS_FILE,
@@ -27,6 +30,7 @@ pub use manifest::{
 /// voice provider re-runs synthesis without discarding the audio analysis.
 pub mod input_class {
     pub const SOURCE: &str = "source";
+    pub const TIMELINE: &str = "timeline";
     pub const CUES: &str = "cues";
     pub const ANALYSIS: &str = "analysis";
     pub const GAPS: &str = "gaps";
@@ -117,7 +121,11 @@ pub const STAGES: &[ProductionStage] = &[
         action: "extract_timeline",
         version: 1,
         flag: StageFlag::AudioTimelineExtracted,
-        inputs: &[input_class::SOURCE, input_class::ANALYSIS],
+        inputs: &[
+            input_class::SOURCE,
+            input_class::ANALYSIS,
+            input_class::TIMELINE,
+        ],
         produces: "timeline.json",
         requirements: "local VAD (no network)",
         optional_for: None,
@@ -164,7 +172,7 @@ pub const STAGES: &[ProductionStage] = &[
     ProductionStage {
         name: "assemble_radio_play",
         action: "assemble_radio_play",
-        version: 3,
+        version: 4,
         flag: StageFlag::RadioPlayAssembled,
         inputs: &[
             input_class::SOURCE,

@@ -12,7 +12,7 @@ use movie_radio_render::agc::StreamingAgc;
 use movie_radio_render::spatial::StereoPosition;
 
 use crate::assemble::{
-    add_sfx_segment, NarrationSegment, RadioPlayAssembler, SfxSegment, ASSEMBLY_CHUNK_SAMPLES,
+    add_sfx_segment_at, NarrationClip, RadioPlayAssembler, SfxSegment, ASSEMBLY_CHUNK_SAMPLES,
     MIX_AGC_ATTACK_SECS, MIX_AGC_MAIN_MAX_GAIN, MIX_AGC_RELEASE_SECS, MIX_AGC_SFX_MAX_GAIN,
 };
 
@@ -22,10 +22,10 @@ impl RadioPlayAssembler {
     /// Equivalent to [`RadioPlayAssembler::assemble`] but holds one chunk
     /// instead of a full-length copy of the source, so peak memory does not
     /// scale with film length (#418).
-    pub fn assemble_to_writer<S: SampleSource + ?Sized, W: Write>(
+    pub fn assemble_to_writer<S: SampleSource + ?Sized, N: NarrationClip, W: Write>(
         &self,
         original: &S,
-        narrations: &[NarrationSegment],
+        narrations: &[N],
         writer: &mut W,
     ) -> Result<()> {
         self.validate_no_overlaps(narrations)?;
@@ -33,13 +33,22 @@ impl RadioPlayAssembler {
         let mut chunk = vec![0.0f32; ASSEMBLY_CHUNK_SAMPLES];
         let mut window = Vec::with_capacity(ASSEMBLY_CHUNK_SAMPLES);
         let mut bytes = Vec::new();
+        let mut clip_buf = Vec::new();
+        let mut clip_scratch = Vec::new();
         let mut start = 0usize;
         while start < total_len {
             let end = (start + ASSEMBLY_CHUNK_SAMPLES).min(total_len);
             let buffer = &mut chunk[..end - start];
             original.read_window(start, end, &mut window)?;
             buffer.copy_from_slice(&window);
-            self.duck_chunk(narrations, start, buffer, total_len);
+            self.duck_chunk(
+                narrations,
+                start,
+                buffer,
+                total_len,
+                &mut clip_buf,
+                &mut clip_scratch,
+            )?;
 
             bytes.clear();
             bytes.reserve(buffer.len() * 4);
@@ -57,35 +66,47 @@ impl RadioPlayAssembler {
     /// Ducking only rewrites a window around each narration, so a chunk needs
     /// only the narrations that overlap it — that is what lets the streaming
     /// path avoid a full-length copy.
-    fn duck_chunk(
+    fn duck_chunk<N: NarrationClip>(
         &self,
-        narrations: &[NarrationSegment],
+        narrations: &[N],
         chunk_start: usize,
         buffer: &mut [f32],
         total_len: usize,
-    ) {
+        clip_buf: &mut Vec<f32>,
+        clip_scratch: &mut Vec<u8>,
+    ) -> Result<()> {
         let chunk_end = chunk_start + buffer.len();
         for narration in narrations {
-            let narr_start = narration.start_sample.min(total_len);
-            let narr_end = narration.end_sample.min(total_len);
+            let narr_start = narration.span_start().min(total_len);
+            let narr_end = narration.span_end().min(total_len);
             let narr_len = narr_end.saturating_sub(narr_start);
             if narr_len == 0 {
                 continue;
             }
-            let samples = &narration.samples[..narr_len.min(narration.samples.len())];
-            let span_end = narr_start + samples.len();
+            let data_len = narr_len.min(narration.clip_len());
+            if data_len == 0 {
+                continue;
+            }
+            let span_end = narr_start + data_len;
             let lo = narr_start.max(chunk_start);
             let hi = span_end.min(chunk_end);
             if lo >= hi {
                 continue;
             }
+            let offset = lo - narr_start;
+            let count = hi - lo;
+            narration.read_clip(offset, count, clip_buf, clip_scratch)?;
             for pos in lo..hi {
                 let i = pos - narr_start;
-                let (duck_ramp, envelope) = self.duck_envelope(i, samples.len());
+                let Some(sample) = clip_buf.get(i - offset) else {
+                    continue;
+                };
+                let (duck_ramp, envelope) = self.duck_envelope(i, data_len);
                 let slot = &mut buffer[pos - chunk_start];
-                *slot = *slot * duck_ramp + samples[i] * envelope;
+                *slot = *slot * duck_ramp + *sample * envelope;
             }
         }
+        Ok(())
     }
 
     /// Streams the SFX-mixed radio play to `writer` as raw little-endian `f32`.
@@ -93,10 +114,10 @@ impl RadioPlayAssembler {
     /// Equivalent to [`RadioPlayAssembler::assemble_with_sfx`]: same ducking,
     /// same AGC per track, same summation, and the same `SQRT_2` fold with the
     /// same peak normalization, applied in the same order so the bytes match.
-    pub fn assemble_with_sfx_to_writer<S: SampleSource + ?Sized, W: Write>(
+    pub fn assemble_with_sfx_to_writer<S: SampleSource + ?Sized, N: NarrationClip, W: Write>(
         &self,
         original: &S,
-        narrations: &[NarrationSegment],
+        narrations: &[N],
         sfx_segments: &[SfxSegment],
         writer: &mut W,
     ) -> Result<()> {
@@ -114,15 +135,11 @@ impl RadioPlayAssembler {
             .max()
             .unwrap_or(0)
             .min(total_len);
-        let mut sfx_track = vec![0.0f32; sfx_len];
-        for seg in sfx_segments {
-            add_sfx_segment(&mut sfx_track, seg);
-        }
 
         // Peak normalization needs the whole mix, so measure first and write
         // second. Both passes run the same deterministic per-track AGC.
         let mut peak = 0.0f32;
-        self.for_each_mixed_chunk(original, narrations, &sfx_track, |chunk| {
+        self.for_each_mixed_chunk(original, narrations, sfx_segments, sfx_len, |chunk| {
             for sample in chunk {
                 peak = peak.max(sample.abs());
             }
@@ -131,7 +148,7 @@ impl RadioPlayAssembler {
 
         let scale = if peak > 1.0 { 1.0 / peak } else { 1.0 };
         let mut bytes = Vec::new();
-        self.for_each_mixed_chunk(original, narrations, &sfx_track, |chunk| {
+        self.for_each_mixed_chunk(original, narrations, sfx_segments, sfx_len, |chunk| {
             bytes.clear();
             bytes.reserve(chunk.len() * 4);
             for &sample in chunk {
@@ -145,11 +162,12 @@ impl RadioPlayAssembler {
     }
 
     /// Calls `visit` with each mixed chunk, in order.
-    fn for_each_mixed_chunk<S: SampleSource + ?Sized, F>(
+    fn for_each_mixed_chunk<S: SampleSource + ?Sized, N: NarrationClip, F>(
         &self,
         original: &S,
-        narrations: &[NarrationSegment],
-        sfx_track: &[f32],
+        narrations: &[N],
+        sfx_segments: &[SfxSegment],
+        sfx_len: usize,
         mut visit: F,
     ) -> Result<()>
     where
@@ -174,13 +192,22 @@ impl RadioPlayAssembler {
         let mut chunk = vec![0.0f32; ASSEMBLY_CHUNK_SAMPLES];
         let mut window = Vec::with_capacity(ASSEMBLY_CHUNK_SAMPLES);
         let mut sfx_buf = vec![0.0f32; ASSEMBLY_CHUNK_SAMPLES];
+        let mut clip_buf = Vec::new();
+        let mut clip_scratch = Vec::new();
         let mut start = 0usize;
         while start < total_len {
             let end = (start + ASSEMBLY_CHUNK_SAMPLES).min(total_len);
             let buffer = &mut chunk[..end - start];
             original.read_window(start, end, &mut window)?;
             buffer.copy_from_slice(&window);
-            self.duck_chunk(narrations, start, buffer, total_len);
+            self.duck_chunk(
+                narrations,
+                start,
+                buffer,
+                total_len,
+                &mut clip_buf,
+                &mut clip_scratch,
+            )?;
             main_agc.process(buffer);
             for sample in buffer.iter_mut() {
                 *sample *= pan_gain;
@@ -188,12 +215,16 @@ impl RadioPlayAssembler {
 
             // The SFX track ends at its last effect; past that only the main
             // track contributes, exactly as the mixer's length clamp does.
-            let sfx_hi = end.min(sfx_track.len());
+            let sfx_hi = end.min(sfx_len);
             if start < sfx_hi {
                 let count = sfx_hi - start;
-                sfx_buf[..count].copy_from_slice(&sfx_track[start..sfx_hi]);
-                sfx_agc.process(&mut sfx_buf[..count]);
-                for (out, effect) in buffer[..count].iter_mut().zip(&sfx_buf[..count]) {
+                let sfx_chunk = &mut sfx_buf[..count];
+                sfx_chunk.fill(0.0);
+                for seg in sfx_segments {
+                    add_sfx_segment_at(sfx_chunk, start, seg);
+                }
+                sfx_agc.process(sfx_chunk);
+                for (out, effect) in buffer[..count].iter_mut().zip(sfx_chunk.iter()) {
                     *out += *effect * pan_gain;
                 }
             }

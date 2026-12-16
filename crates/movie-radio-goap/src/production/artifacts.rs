@@ -12,6 +12,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::narrate::NarrationScript;
+use crate::narration_store::{read_wav_mono_f32, wav_info, NarrationSource, NarrationSourceKind};
 use crate::PipelineContext;
 use movie_radio_pipeline::pipeline::decode::decode_audio_to_raw_f32;
 use movie_radio_types::GapAnalysisOutput;
@@ -241,7 +242,18 @@ fn persist_narration(
         let file = match audio {
             Some(audio) => {
                 let path = dir.join(format!("narration_{i:04}.wav"));
-                commit_wav(&path, &audio.samples, audio.sample_rate_hz)?;
+                match ctx.narration_sources.get(i).and_then(Option::as_ref) {
+                    Some(source) => match source.kind {
+                        NarrationSourceKind::RawF32 => {
+                            commit_raw_mix_wav(&path, &source.path, audio.sample_rate_hz)?;
+                        }
+                        NarrationSourceKind::Wav => {
+                            let (samples, sample_rate_hz) = read_wav_mono_f32(&source.path)?;
+                            commit_wav(&path, &samples, sample_rate_hz)?;
+                        }
+                    },
+                    None => commit_wav(&path, &audio.samples, audio.sample_rate_hz)?,
+                }
                 artifacts.insert(format!("narration_{i:04}"), path_string(&path));
                 Some(path_string(&path))
             }
@@ -266,18 +278,28 @@ fn restore_narration(
 ) -> Result<()> {
     let index: NarrationIndex = read_json(artifact_path(artifacts, "narration_index")?)?;
     ctx.narration_audio.clear();
+    ctx.narration_sources.clear();
     ctx.narration_provider.clear();
     for entry in index.entries {
         match entry.file {
             Some(file) => {
-                let (samples, sample_rate_hz) = read_wav(Path::new(&file))?;
+                let path = std::path::PathBuf::from(&file);
+                let (len_samples, sample_rate_hz) = wav_info(&path)?;
                 ctx.narration_audio
                     .push(Some(movie_radio_voice::AudioOutput {
-                        samples,
+                        samples: Vec::new(),
                         sample_rate_hz,
                     }));
+                ctx.narration_sources.push(Some(NarrationSource {
+                    path,
+                    kind: NarrationSourceKind::Wav,
+                    len_samples,
+                }));
             }
-            None => ctx.narration_audio.push(None),
+            None => {
+                ctx.narration_audio.push(None);
+                ctx.narration_sources.push(None);
+            }
         }
         ctx.narration_provider.push(entry.provider);
     }
@@ -408,21 +430,49 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     serde_json::from_slice(&bytes).with_context(|| format!("cannot parse {}", path.display()))
 }
 
-fn read_wav(path: &Path) -> Result<(Vec<f32>, u32)> {
-    let mut reader =
-        hound::WavReader::open(path).with_context(|| format!("cannot open {}", path.display()))?;
-    let spec = reader.spec();
-    let samples: Vec<f32> = match spec.sample_format {
-        hound::SampleFormat::Int => {
-            let scale = (1_i64 << (spec.bits_per_sample - 1)) as f32;
-            reader
-                .samples::<i32>()
-                .map(|s| s.map(|v| v as f32 / scale))
-                .collect::<std::result::Result<_, _>>()?
-        }
-        hound::SampleFormat::Float => reader
-            .samples::<f32>()
-            .collect::<std::result::Result<_, _>>()?,
-    };
-    Ok((samples, spec.sample_rate))
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::narration_store::{read_wav_mono_f32, write_raw_f32};
+    use std::path::PathBuf;
+
+    #[test]
+    fn persist_and_restore_narration_via_file_sources() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let spool = dir.path().join("clip.f32");
+        write_raw_f32(&spool, &[0.25, -0.5, 1.0, -1.0]).expect("write spool");
+        let mut ctx = PipelineContext::new(PathBuf::from("movie.wav"), dir.path().join("out.wav"));
+        ctx.narration_audio
+            .push(Some(movie_radio_voice::AudioOutput {
+                samples: Vec::new(),
+                sample_rate_hz: 16_000,
+            }));
+        ctx.narration_sources.push(Some(NarrationSource {
+            path: spool,
+            kind: NarrationSourceKind::RawF32,
+            len_samples: 4,
+        }));
+        ctx.narration_provider.push(Some("test".to_string()));
+        let stage = crate::production::stage_by_name("synthesize_narration").expect("stage");
+        let run_dir = dir.path().join("run");
+        let artifacts = persist_stage_artifacts(&ctx, stage, &run_dir).expect("persist");
+        assert!(artifacts.contains_key("narration_0000"));
+        let wav_path = PathBuf::from(&artifacts["narration_0000"]);
+        let (samples, rate) = read_wav_mono_f32(&wav_path).expect("read wav");
+        assert_eq!(rate, 16_000);
+        assert_eq!(samples.len(), 4);
+        assert!((samples[0] - 0.25).abs() < 0.001);
+
+        let mut restored =
+            PipelineContext::new(PathBuf::from("movie.wav"), dir.path().join("out.wav"));
+        restore_stage_artifacts(&mut restored, stage, &artifacts).expect("restore");
+        assert_eq!(restored.narration_audio.len(), 1);
+        let audio = restored.narration_audio[0].as_ref().expect("entry");
+        assert!(audio.samples.is_empty(), "restore must not load samples");
+        assert_eq!(audio.sample_rate_hz, 16_000);
+        let source = restored.narration_sources[0].as_ref().expect("source");
+        assert_eq!(source.kind, NarrationSourceKind::Wav);
+        assert_eq!(source.len_samples, 4);
+        assert_eq!(source.path, wav_path);
+    }
 }

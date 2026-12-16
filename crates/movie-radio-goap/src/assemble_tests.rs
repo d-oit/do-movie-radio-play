@@ -419,3 +419,6 @@ fn empty_sfx_library_output_is_byte_identical_to_pass_through() {
         assert_eq!(plain, with_sfx);
     }
 }
+
+#[path = "assemble_spool_tests.rs"]
+mod spool_tests;

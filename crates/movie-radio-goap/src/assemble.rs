@@ -3,6 +3,8 @@ use anyhow::{bail, Result};
 use movie_radio_types::SfxAssetProvenance;
 use serde::{Deserialize, Serialize};
 
+pub use crate::assemble_spool::NarrationClip;
+
 /// Samples per streaming assembly step. 1M mono samples is 4 MB.
 pub const ASSEMBLY_CHUNK_SAMPLES: usize = 1 << 20;
 
@@ -153,31 +155,44 @@ impl RadioPlayAssembler {
 }
 
 pub(crate) fn add_sfx_segment(track: &mut [f32], seg: &SfxSegment) {
-    let start = seg.start_sample;
-    if start >= track.len() {
+    add_sfx_segment_at(track, 0, seg);
+}
+
+/// Adds `seg` into a window of the SFX track starting at `track_start`.
+pub(crate) fn add_sfx_segment_at(track: &mut [f32], track_start: usize, seg: &SfxSegment) {
+    if seg.samples.is_empty() || track.is_empty() {
         return;
     }
-    let copy_len = seg.samples.len().min(track.len() - start);
-    for (t, s) in track[start..start + copy_len].iter_mut().zip(&seg.samples) {
-        *t += *s;
+    let track_end = track_start.saturating_add(track.len());
+    let seg_end = seg.start_sample.saturating_add(seg.samples.len());
+    let lo = seg.start_sample.max(track_start);
+    let hi = seg_end.min(track_end);
+    if lo >= hi {
+        return;
+    }
+    for pos in lo..hi {
+        let Some(sample) = seg.samples.get(pos - seg.start_sample) else {
+            continue;
+        };
+        track[pos - track_start] += *sample;
     }
 }
 
 impl RadioPlayAssembler {
-    pub(crate) fn validate_no_overlaps(&self, narrations: &[NarrationSegment]) -> Result<()> {
+    pub(crate) fn validate_no_overlaps<N: NarrationClip>(&self, narrations: &[N]) -> Result<()> {
         for i in 0..narrations.len() {
             for j in (i + 1)..narrations.len() {
                 let a = &narrations[i];
                 let b = &narrations[j];
-                if a.start_sample < b.end_sample && b.start_sample < a.end_sample {
+                if a.span_start() < b.span_end() && b.span_start() < a.span_end() {
                     bail!(
                         "Narration overlap: segment {} ({}-{}) overlaps with segment {} ({}-{})",
                         i,
-                        a.start_sample,
-                        a.end_sample,
+                        a.span_start(),
+                        a.span_end(),
                         j,
-                        b.start_sample,
-                        b.end_sample,
+                        b.span_start(),
+                        b.span_end(),
                     );
                 }
             }
@@ -246,6 +261,17 @@ impl RadioPlayAssembler {
         audio_samples: &[f32],
         next_gap_start_ms: Option<u64>,
     ) -> NarrationSegment {
+        self.narration_to_segment_owned(script, audio_samples.to_vec(), next_gap_start_ms)
+    }
+
+    /// Owned-sample variant used by the spooling path, so a synthesized clip
+    /// is moved instead of cloned into the narration segment.
+    pub(crate) fn narration_to_segment_owned(
+        &self,
+        script: &NarrationScript,
+        mut samples: Vec<f32>,
+        next_gap_start_ms: Option<u64>,
+    ) -> NarrationSegment {
         let to_samples = |ms: u64| (ms as f64 * self.sample_rate as f64 / 1000.0) as usize;
         let span_ms = script.gap_end_ms.saturating_sub(script.gap_start_ms);
         // Never inset more than a quarter of the gap each side.
@@ -253,8 +279,6 @@ impl RadioPlayAssembler {
         let start_sample = to_samples(script.gap_start_ms + margin_ms);
         let gap_end_sample = to_samples(script.gap_end_ms.saturating_sub(margin_ms));
         let gap_samples = gap_end_sample.saturating_sub(start_sample);
-
-        let mut samples = audio_samples.to_vec();
 
         if gap_samples > 0 && samples.len() as f64 > gap_samples as f64 * self.max_speedup {
             tracing::warn!(
@@ -334,10 +358,10 @@ impl RadioPlayAssembler {
         segments
     }
 
-    pub fn build_track_map(
+    pub fn build_track_map<N: NarrationClip>(
         &self,
         original_len: usize,
-        narration_segments: &[NarrationSegment],
+        narration_segments: &[N],
         sfx_segments: &[SfxSegment],
     ) -> movie_radio_verification::TrackMap {
         use movie_radio_types::SfxLicense;
@@ -367,8 +391,8 @@ impl RadioPlayAssembler {
         });
 
         for (i, seg) in narration_segments.iter().enumerate() {
-            let start_ms = (seg.start_sample as u64 * 1000) / sample_rate as u64;
-            let end_ms = (seg.end_sample as u64 * 1000) / sample_rate as u64;
+            let start_ms = (seg.span_start() as u64 * 1000) / sample_rate as u64;
+            let end_ms = (seg.span_end() as u64 * 1000) / sample_rate as u64;
             entries.push(TrackMapEntry {
                 id: format!("narration_seg_{i}"),
                 track_type: TrackType::Narration,

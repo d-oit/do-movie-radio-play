@@ -37,16 +37,25 @@ impl Action for AssembleRadioPlay {
     }
 
     async fn execute(&self, ctx: &mut PipelineContext) -> Result<()> {
+        let assembler = RadioPlayAssembler::new(ctx.sample_rate, 50, 0.3)
+            .with_time_stretch(true, 0)
+            .with_dialogue_safety(250, 1.25);
+        // Keep the spool directory alive until the streaming mix finishes.
+        let narration_spool =
+            tempfile::tempdir().context("create narration assembly spool directory")?;
+        let narration_segments = {
+            let scripts = ctx.scripts.as_ref().context("Scripts not generated")?;
+            assembler.spool_narration_segments(
+                scripts,
+                &mut ctx.narration_audio,
+                &ctx.narration_sources,
+                narration_spool.path(),
+            )?
+        };
         let original = ctx
             .original_audio
             .as_ref()
             .context("Original audio not decoded")?;
-        let scripts = ctx.scripts.as_ref().context("Scripts not generated")?;
-
-        let assembler = RadioPlayAssembler::new(ctx.sample_rate, 50, 0.3)
-            .with_time_stretch(true, 0)
-            .with_dialogue_safety(250, 1.25);
-        let narration_segments = assembler.build_narration_segments(scripts, &ctx.narration_audio);
 
         let mut sfx_segments = Vec::new();
         let mut sfx_assets = Vec::new();

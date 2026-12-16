@@ -10,6 +10,7 @@ env:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -22,7 +23,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.filter.outputs.code }}
-      heavy: ${{ steps.filter.outputs.heavy }}
       agents: ${{ steps.filter.outputs.agents }}
       workflows: ${{ steps.filter.outputs.workflows }}
     steps:
@@ -36,22 +36,28 @@ jobs:
               - 'benchmarks/**'
               - 'scripts/**'
               - 'testdata/**'
+              - 'config/**'
+              - 'templates/**'
+              - 'schema/**'
+              - '.cargo/**'
+              - 'Makefile'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'VERSION'
-            heavy:
-              - 'crates/**'
-              - 'benchmarks/**'
-              - 'scripts/**'
-              - 'testdata/**'
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-              - 'VERSION'
+              - 'rust-toolchain.toml'
+              - 'rustfmt.toml'
+              - 'mise.toml'
+              - 'deny.toml'
             agents:
               - 'AGENTS.md'
               - 'CLAUDE.md'
               - 'GEMINI.md'
               - 'QWEN.md'
+              - '.claude/rules.md'
+              - '.cursor/rules.md'
+              - '.gemini/rules.md'
+              - '.qwen/rules.md'
+              - '.opencode/rules/rust-rules.md'
               - '.agents/skills/**'
               - 'scripts/validate-agent-entrypoints.sh'
               - 'scripts/generate-skills-md.sh'
@@ -309,7 +315,7 @@ jobs:
     needs: [changes]
     if: >
       github.event_name != 'pull_request' ||
-      needs.changes.outputs.heavy == 'true' ||
+      needs.changes.outputs.code == 'true' ||
       needs.changes.outputs.workflows == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -409,13 +415,18 @@ jobs:
   # ───────────────────────────────────────────────────
   ci-success:
     name: CI Success
-    needs: [validate-agents, skill-evals, lint, shellcheck, gitleaks, fmt, clippy, msrv, test, test-local-tts, coverage, security, deny, benchmark, version-check, cue-path-fixtures]
+    needs: [changes, validate-agents, skill-evals, lint, shellcheck, gitleaks, fmt, clippy, msrv, test, test-local-tts, coverage, security, deny, benchmark, version-check, cue-path-fixtures]
     runs-on: ubuntu-latest
     if: always()
     steps:
       - name: Check all jobs passed
         run: |
+          if [[ "${{ needs.changes.result }}" != "success" ]]; then
+            echo "Change detection did not succeed: ${{ needs.changes.result }}"
+            exit 1
+          fi
           results=(
+            "${{ needs.changes.result }}"
             "${{ needs.validate-agents.result }}"
             "${{ needs.skill-evals.result }}"
             "${{ needs.lint.result }}"

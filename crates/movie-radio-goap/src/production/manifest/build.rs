@@ -80,8 +80,8 @@ pub fn write_run_metadata(run_dir: &Path, metadata: &RunMetadata) -> Result<()> 
     write_json_atomic(&run_dir.join(RUN_METADATA_FILE), metadata)
 }
 
-fn read_metadata(run_dir: &Path) -> Option<RunMetadata> {
-    read_json_optional(&run_dir.join(RUN_METADATA_FILE))
+fn read_metadata(run_dir: &Path) -> Result<Option<RunMetadata>> {
+    read_json_optional(&run_dir.join(RUN_METADATA_FILE), RUN_METADATA_FILE)
 }
 
 fn config_hash(fingerprints: &BTreeMap<String, String>) -> String {
@@ -101,8 +101,10 @@ pub fn build_manifest(run_dir: &Path) -> Result<RunManifest> {
             checkpoint_path.display()
         )
     })?;
-    let metadata =
-        read_metadata(run_dir).unwrap_or_else(|| RunMetadata::from_checkpoint(&checkpoint));
+    let metadata = match read_metadata(run_dir)? {
+        Some(metadata) => metadata,
+        None => RunMetadata::from_checkpoint(&checkpoint),
+    };
     let required = required_stages(&metadata);
     let stages = stage_statuses(&checkpoint);
     let artifacts = stages
@@ -110,12 +112,14 @@ pub fn build_manifest(run_dir: &Path) -> Result<RunManifest> {
         .flat_map(|stage| stage.artifacts.iter().cloned())
         .collect::<Vec<_>>();
     let status = run_status(&stages, &required);
-    let track_map = read_json_optional::<TrackMap>(&run_dir.join("track-map.json"));
-    let narration = narration_links(run_dir, track_map.as_ref());
+    let track_map =
+        read_json_optional::<TrackMap>(&run_dir.join("track-map.json"), "track-map.json")?;
+    let narration = narration_links(run_dir, track_map.as_ref())?;
     let sfx = sfx_links(track_map.as_ref());
-    let sfx_assets = read_json_optional(&run_dir.join(SFX_ASSETS_FILE)).unwrap_or_default();
-    let usage = usage(run_dir, &metadata, sfx.len());
-    let quality_gates = quality_gates(run_dir, &artifacts, status);
+    let sfx_assets =
+        read_json_optional(&run_dir.join(SFX_ASSETS_FILE), SFX_ASSETS_FILE)?.unwrap_or_default();
+    let usage = usage(run_dir, &metadata, sfx.len())?;
+    let quality_gates = quality_gates(run_dir, &artifacts, status)?;
     let warnings = warnings(&stages, &narration, status);
     let omitted_stages = stages
         .iter()
@@ -223,8 +227,11 @@ fn stage_statuses(checkpoint: &Checkpoint) -> Vec<StageStatus> {
 
 fn artifact_checksum(key: &str, path: &str) -> ArtifactChecksum {
     let file = Path::new(path);
-    let size_bytes = fs::metadata(file).map_or(0, |meta| meta.len());
-    let present = size_bytes > 0;
+    let meta = fs::metadata(file).ok();
+    let size_bytes = meta.as_ref().map_or(0, |meta| meta.len());
+    let present = meta
+        .as_ref()
+        .is_some_and(|meta| meta.is_file() && meta.len() > 0);
     ArtifactChecksum {
         key: key.to_string(),
         path: path.to_string(),
@@ -310,12 +317,13 @@ fn non_empty(value: &str) -> Option<String> {
     }
 }
 
-fn narration_links(run_dir: &Path, track_map: Option<&TrackMap>) -> Vec<NarrationLink> {
-    let scripts = read_json_optional::<Vec<NarrationScript>>(&run_dir.join("scripts.json"))
-        .unwrap_or_default();
-    let index = read_json_optional::<NarrationIndex>(&run_dir.join("narration.json"))
-        .map(|index| index.entries)
-        .unwrap_or_default();
+fn narration_links(run_dir: &Path, track_map: Option<&TrackMap>) -> Result<Vec<NarrationLink>> {
+    let scripts: Vec<NarrationScript> =
+        read_json_optional(&run_dir.join("scripts.json"), "scripts.json")?.unwrap_or_default();
+    let index =
+        read_json_optional::<NarrationIndex>(&run_dir.join("narration.json"), "narration.json")?
+            .map(|index| index.entries)
+            .unwrap_or_default();
     let mut narration_entries: Vec<_> = track_map
         .map(|map| {
             map.entries
@@ -327,7 +335,7 @@ fn narration_links(run_dir: &Path, track_map: Option<&TrackMap>) -> Vec<Narratio
     narration_entries.sort_by_key(|entry| entry.source_start_ms);
     let mut used = vec![false; narration_entries.len()];
 
-    scripts
+    Ok(scripts
         .iter()
         .enumerate()
         .map(|(i, script)| {
@@ -342,7 +350,7 @@ fn narration_links(run_dir: &Path, track_map: Option<&TrackMap>) -> Vec<Narratio
                 text: script.text.clone(),
             }
         })
-        .collect()
+        .collect())
 }
 
 fn nearest_narration<'a>(

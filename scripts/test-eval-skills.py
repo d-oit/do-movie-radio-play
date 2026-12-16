@@ -11,6 +11,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 EVAL_SCRIPT = REPO_ROOT / "scripts" / "eval-skills.py"
+AGENT_VALIDATOR = REPO_ROOT / "scripts" / "validate-agent-entrypoints.sh"
 
 FORBIDDEN_PATTERN = r"chmod 777 /"
 
@@ -244,6 +245,63 @@ class EvalSkillsTestCase(unittest.TestCase):
     def test_real_repo_catalog_has_no_failures(self) -> None:
         proc = run_eval()
         self.assertEqual(proc.returncode, 0, proc.stdout)
+
+
+class AgentEntrypointValidatorTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        adapter = "Canonical project rules live in AGENTS.md\n@AGENTS.md\n"
+        for name in ["CLAUDE.md", "GEMINI.md", "QWEN.md"]:
+            (self.root / name).write_text(adapter, encoding="utf-8")
+        for name in [
+            ".claude/rules.md",
+            ".cursor/rules.md",
+            ".gemini/rules.md",
+            ".qwen/rules.md",
+            ".opencode/rules/rust-rules.md",
+        ]:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(adapter, encoding="utf-8")
+        self.write_agents(150)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def write_agents(self, lines: int) -> None:
+        content = ["# AGENTS.md", "MAX_LINES_AGENTS_MD=150"]
+        content.extend(f"line {i}" for i in range(lines - len(content)))
+        (self.root / "AGENTS.md").write_text("\n".join(content) + "\n", encoding="utf-8")
+
+    def run_validator(self) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            ["bash", str(AGENT_VALIDATOR)],
+            capture_output=True,
+            text=True,
+            cwd=self.root,
+        )
+
+    def test_accepts_exactly_150_lines_and_rejects_151(self) -> None:
+        ok = self.run_validator()
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.write_agents(151)
+        too_long = self.run_validator()
+        self.assertNotEqual(too_long.returncode, 0, too_long.stdout)
+        self.assertIn("too long", too_long.stdout)
+
+    def test_missing_reference_in_nested_adapter_fails(self) -> None:
+        path = self.root / ".claude" / "rules.md"
+        path.write_text("Canonical project rules live in AGENTS.md\n", encoding="utf-8")
+        proc = self.run_validator()
+        self.assertNotEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn(".claude/rules.md", proc.stdout)
+
+    def test_missing_documented_limit_fails(self) -> None:
+        (self.root / "AGENTS.md").write_text("# AGENTS.md\n", encoding="utf-8")
+        proc = self.run_validator()
+        self.assertNotEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("MAX_LINES_AGENTS_MD", proc.stdout)
 
 
 if __name__ == "__main__":

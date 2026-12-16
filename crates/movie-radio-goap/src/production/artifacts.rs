@@ -171,22 +171,36 @@ pub fn restore_stage_artifacts(
         }
         "assemble_radio_play" => {
             // Restored mixes live in a raw spool file, like a fresh run's.
-            match artifacts.get("assembled_mix") {
+            let mix_samples = match artifacts.get("assembled_mix") {
                 Some(path) => {
                     let (file, sample_rate) = crate::original_audio::spool_wav(Path::new(path))?;
                     ctx.sample_rate = sample_rate;
+                    let samples = fs::metadata(file.path())
+                        .map(|meta| meta.len() as usize / 4)
+                        .unwrap_or(0);
                     ctx.assembled_mix = Some(file);
+                    samples
                 }
                 None => {
                     let path = artifact_path(artifacts, "deliverable")?;
                     let file = tempfile::NamedTempFile::new().context("create mix spool")?;
-                    decode_audio_to_raw_f32(path, ctx.sample_rate, file.path())?;
+                    let samples = decode_audio_to_raw_f32(path, ctx.sample_rate, file.path())?;
                     ctx.assembled_mix = Some(file);
+                    samples
                 }
-            }
+            };
             if let Some(path) = artifacts.get("sfx_assets") {
                 ctx.sfx_assets = read_json(Path::new(path)).context("cannot restore SFX assets")?;
+            } else {
+                ctx.sfx_assets.clear();
             }
+            let map_path = artifact_path(artifacts, "track_map")
+                .context("checkpoint is missing the assembly track map")?;
+            let track_map: movie_radio_verification::TrackMap =
+                read_json(map_path).context("cannot restore assembly track map")?;
+            validate_track_map_bounds(&track_map, mix_samples, ctx.sample_rate)
+                .context("assembly track map is incompatible with the restored mix")?;
+            ctx.track_map = Some(track_map);
         }
         "verify_quality" => {
             ctx.verification = Some(read_json(artifact_path(artifacts, "verification")?)?);
@@ -275,6 +289,42 @@ fn artifact_path<'a>(artifacts: &'a BTreeMap<String, String>, key: &str) -> Resu
         .get(key)
         .map(Path::new)
         .with_context(|| format!("checkpoint is missing artifact '{key}'"))
+}
+
+fn validate_track_map_bounds(
+    track_map: &movie_radio_verification::TrackMap,
+    mix_samples: usize,
+    sample_rate: u32,
+) -> Result<()> {
+    let rate = sample_rate.max(1) as u64;
+    let duration_ms = (mix_samples as u64).saturating_mul(1000) / rate;
+    for entry in &track_map.entries {
+        if entry.source_end_ms < entry.source_start_ms {
+            bail!(
+                "track map entry '{}' has inverted source bounds {}..{}ms",
+                entry.id,
+                entry.source_start_ms,
+                entry.source_end_ms
+            );
+        }
+        if entry.output_end_ms < entry.output_start_ms {
+            bail!(
+                "track map entry '{}' has inverted output bounds {}..{}ms",
+                entry.id,
+                entry.output_start_ms,
+                entry.output_end_ms
+            );
+        }
+        if entry.output_end_ms > duration_ms.saturating_add(2) {
+            bail!(
+                "track map entry '{}' ends at {}ms beyond the restored mix duration {}ms",
+                entry.id,
+                entry.output_end_ms,
+                duration_ms
+            );
+        }
+    }
+    Ok(())
 }
 
 fn path_string(path: &Path) -> String {

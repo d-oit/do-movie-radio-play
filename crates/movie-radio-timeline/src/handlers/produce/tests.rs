@@ -13,7 +13,7 @@ use movie_radio_voice::voice::SynthesisOrchestrator;
 use movie_radio_voice::{AudioOutput, ProviderCapabilities, SynthesisRequest, VoiceSynthesizer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Behavior {
+pub(super) enum Behavior {
     Tone,
     Fail,
 }
@@ -70,7 +70,7 @@ fn orchestration(behavior: Behavior, calls: Arc<AtomicUsize>) -> Arc<SynthesisOr
 }
 
 /// 20 s fixture: a short tone, a long silent gap, then a short tone.
-fn fixture(dir: &Path) -> PathBuf {
+pub(super) fn fixture(dir: &Path) -> PathBuf {
     let path = dir.join("movie.wav");
     let spec = hound::WavSpec {
         channels: 1,
@@ -96,7 +96,7 @@ fn fixture(dir: &Path) -> PathBuf {
     path
 }
 
-fn options(movie: &Path, dir: &Path) -> ProduceOptions {
+pub(super) fn options(movie: &Path, dir: &Path) -> ProduceOptions {
     ProduceOptions {
         input: movie.to_path_buf(),
         output: Some(dir.join("out").join("deliverable.wav")),
@@ -107,20 +107,28 @@ fn options(movie: &Path, dir: &Path) -> ProduceOptions {
     }
 }
 
-fn checkpoint_for(opts: &ProduceOptions) -> Checkpoint {
-    let path = Path::new(opts.output.as_ref().expect("output"))
-        .parent()
-        .expect("parent");
-    Checkpoint::load(&path.join(CHECKPOINT_FILE)).expect("load checkpoint")
+pub(super) fn checkpoint_for(opts: &ProduceOptions) -> Checkpoint {
+    let dir = super::run_dir(opts);
+    Checkpoint::load(&dir.join(CHECKPOINT_FILE)).expect("load checkpoint")
 }
 
-fn run(opts: ProduceOptions, behavior: Behavior) -> (Result<()>, usize) {
+pub(super) fn run(opts: ProduceOptions, behavior: Behavior) -> (Result<()>, usize) {
     let calls = Arc::new(AtomicUsize::new(0));
     let result = run_produce(
         opts,
         &AppConfig::default(),
         Some(orchestration(behavior, calls.clone())),
     );
+    (result, calls.load(Ordering::SeqCst))
+}
+
+pub(super) fn run_with_cfg(
+    opts: ProduceOptions,
+    cfg: &AppConfig,
+    behavior: Behavior,
+) -> (Result<()>, usize) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let result = run_produce(opts, cfg, Some(orchestration(behavior, calls.clone())));
     (result, calls.load(Ordering::SeqCst))
 }
 
@@ -135,10 +143,8 @@ fn full_run_produces_narration_and_a_radio_play_deliverable() {
     result.expect("full production run must succeed");
     assert!(calls > 0, "narration must be synthesized");
 
-    let checkpoint = {
-        let dir = deliverable.parent().expect("parent");
-        Checkpoint::load(&dir.join(CHECKPOINT_FILE)).expect("checkpoint")
-    };
+    let run_dir = super::run_dir(&options(&movie, dir.path()));
+    let checkpoint = Checkpoint::load(&run_dir.join(CHECKPOINT_FILE)).expect("checkpoint");
     let goal = WorldState {
         radio_play_assembled: true,
         ..WorldState::default()
@@ -151,7 +157,6 @@ fn full_run_produces_narration_and_a_radio_play_deliverable() {
         );
     }
 
-    let run_dir = deliverable.parent().expect("parent");
     let narration: serde_json::Value =
         serde_json::from_slice(&fs::read(run_dir.join("narration.json")).expect("narration index"))
             .expect("narration index json");
@@ -267,12 +272,7 @@ fn corrupted_artifact_reruns_only_the_affected_stage() {
     let dir = tempfile::tempdir().expect("tempdir");
     let movie = fixture(dir.path());
     let opts = options(&movie, dir.path());
-    let run_dir = opts
-        .output
-        .as_ref()
-        .and_then(|o| o.parent())
-        .expect("run dir")
-        .to_path_buf();
+    let run_dir = super::run_dir(&opts);
     run(opts, Behavior::Tone).0.expect("first run");
 
     fs::write(run_dir.join("timeline.json"), b"").expect("truncate timeline");
@@ -306,12 +306,7 @@ fn failed_stage_leaves_a_recoverable_checkpoint_and_errors() {
     let dir = tempfile::tempdir().expect("tempdir");
     let movie = fixture(dir.path());
     let opts = options(&movie, dir.path());
-    let run_dir = opts
-        .output
-        .as_ref()
-        .and_then(|o| o.parent())
-        .expect("run dir")
-        .to_path_buf();
+    let run_dir = super::run_dir(&opts);
 
     let (failed, _) = run(opts, Behavior::Fail);
     assert!(failed.is_err(), "a total TTS failure must fail the run");
@@ -353,8 +348,9 @@ fn dry_run_describes_the_graph_without_running_it() {
     opts.dry_run = true;
 
     handle_produce(opts.clone(), &AppConfig::default()).expect("dry run");
-    let run_dir = opts.output.as_ref().and_then(|o| o.parent()).expect("dir");
+    let run_dir = super::run_dir(&opts);
     assert!(!run_dir.join(CHECKPOINT_FILE).exists());
+    assert!(!run_dir.exists());
     assert!(!opts.output.expect("output").exists());
 }
 
@@ -375,4 +371,20 @@ fn contract_stage_lookup_is_used_for_checkpoint_names() {
     // Guards the produce handler against drifting from the shared contract.
     assert!(stage_by_name("synthesize_narration").is_some());
     assert_eq!(input_class::SOURCE, "source");
+}
+
+pub(super) fn film_in(dir: &Path, name: &str) -> PathBuf {
+    let nested = dir.join(name);
+    fs::create_dir_all(&nested).expect("create film dir");
+    fixture(&nested)
+}
+
+pub(super) fn options_for(movie: &Path, out: &Path) -> ProduceOptions {
+    ProduceOptions {
+        input: movie.to_path_buf(),
+        output: Some(out.to_path_buf()),
+        gap_confidence: Some(0.35),
+        no_auto_cues: true,
+        ..Default::default()
+    }
 }

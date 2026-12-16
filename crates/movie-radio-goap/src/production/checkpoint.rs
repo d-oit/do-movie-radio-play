@@ -1,17 +1,18 @@
 //! Resumable production checkpoint: input identity, per-input-class
 //! fingerprints, and per-stage artifact records.
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use super::ProductionStage;
 
 /// Bumped when the on-disk layout changes in a way older records cannot honour.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// Stable identity of the source media: a stage is stale once this changes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,6 +48,12 @@ pub fn identify_input(path: &Path) -> Result<InputIdentity> {
     InputIdentity::capture(path)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactIntegrity {
+    pub size_bytes: u64,
+    pub digest: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StageRecord {
     pub stage: String,
@@ -54,6 +61,10 @@ pub struct StageRecord {
     pub completed_unix_ms: u64,
     /// Artifact key mapped to the path committed on disk.
     pub artifacts: BTreeMap<String, String>,
+    /// Size and content digest for each committed artifact. Records from older
+    /// checkpoints lack these entries and are re-run and re-recorded.
+    #[serde(default)]
+    pub integrity: BTreeMap<String, ArtifactIntegrity>,
     #[serde(default)]
     pub provider: Option<String>,
 }
@@ -143,12 +154,12 @@ impl Checkpoint {
             .inputs
             .iter()
             .all(|class| self.fingerprints.get(*class) == fingerprints.get(*class));
-        inputs_match && artifacts_present(record)
+        inputs_match && artifacts_valid(record)
     }
 
     /// Recorded artifacts exist and are non-empty, ignoring input/config drift.
     pub fn stage_artifacts_present(&self, stage: &ProductionStage) -> bool {
-        self.stages.get(stage.name).is_some_and(artifacts_present)
+        self.stages.get(stage.name).is_some_and(artifacts_valid)
     }
 
     pub fn record(
@@ -157,6 +168,14 @@ impl Checkpoint {
         artifacts: BTreeMap<String, String>,
         provider: Option<String>,
     ) {
+        let integrity = artifacts
+            .iter()
+            .filter_map(|(key, path)| {
+                artifact_integrity(Path::new(path))
+                    .ok()
+                    .map(|value| (key.clone(), value))
+            })
+            .collect();
         self.outcomes
             .insert(stage.name.to_string(), "completed".to_string());
         self.stages.insert(
@@ -166,6 +185,7 @@ impl Checkpoint {
                 stage_version: stage.version,
                 completed_unix_ms: now_unix_ms(),
                 artifacts,
+                integrity,
                 provider,
             },
         );
@@ -187,12 +207,58 @@ impl Checkpoint {
     }
 }
 
-fn artifacts_present(record: &StageRecord) -> bool {
-    !record.artifacts.is_empty()
-        && record
-            .artifacts
-            .values()
-            .all(|p| fs::metadata(p).is_ok_and(|m| m.len() > 0))
+fn artifacts_valid(record: &StageRecord) -> bool {
+    if record.artifacts.is_empty() {
+        return false;
+    }
+    let mut entries: Vec<_> = record.artifacts.iter().collect();
+    entries.sort_by_key(|(key, _)| u8::from(key.as_str() != "deliverable"));
+    entries.into_iter().all(|(key, path)| {
+        let Some(integrity) = record.integrity.get(key) else {
+            return false;
+        };
+        let Ok(meta) = fs::symlink_metadata(path) else {
+            return false;
+        };
+        if !meta.file_type().is_file() || meta.len() == 0 || meta.len() != integrity.size_bytes {
+            return false;
+        }
+        file_digest(Path::new(path)).is_ok_and(|digest| digest == integrity.digest)
+    })
+}
+
+fn artifact_integrity(path: &Path) -> Result<ArtifactIntegrity> {
+    let meta = fs::symlink_metadata(path)
+        .with_context(|| format!("cannot stat artifact: {}", path.display()))?;
+    if !meta.file_type().is_file() {
+        bail!("artifact is not a regular file: {}", path.display());
+    }
+    let digest = file_digest(path)?;
+    Ok(ArtifactIntegrity {
+        size_bytes: meta.len(),
+        digest,
+    })
+}
+
+/// FNV-1a digest of a file, streamed so large audio artifacts stay cheap.
+pub fn file_digest(path: &Path) -> Result<String> {
+    let mut file =
+        fs::File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        for byte in &buffer[..read] {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x100_0000_01b3);
+        }
+    }
+    Ok(format!("{hash:016x}"))
 }
 
 /// Sibling `.part` path used to stage a file before its atomic rename.
@@ -313,5 +379,35 @@ mod tests {
         );
         assert!(!loaded.outcomes.contains_key("plan_narration"));
         assert!(!dir.path().join("cp/checkpoint.json.part").exists());
+    }
+
+    #[test]
+    fn same_size_artifact_change_or_missing_integrity_invalidates_stage() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let artifact = dir.path().join("gaps.json");
+        fs::write(&artifact, b"abcd").expect("write artifact");
+        let stage = stage_by_name("identify_gaps").expect("stage");
+        let fps = fingerprints("modal");
+        let mut checkpoint = Checkpoint::fresh(input(dir.path()), fps.clone());
+        let mut artifacts = BTreeMap::new();
+        artifacts.insert("gaps".to_string(), artifact.to_string_lossy().to_string());
+        checkpoint.record(stage, artifacts, None);
+        assert!(checkpoint.is_stage_valid(stage, &fps));
+
+        fs::write(&artifact, b"abce").expect("same-size rewrite");
+        assert!(!checkpoint.is_stage_valid(stage, &fps));
+        fs::write(&artifact, b"abcd").expect("restore content");
+        assert!(checkpoint.is_stage_valid(stage, &fps));
+
+        checkpoint
+            .stages
+            .get_mut("identify_gaps")
+            .expect("record")
+            .integrity
+            .clear();
+        assert!(
+            !checkpoint.is_stage_valid(stage, &fps),
+            "legacy records without integrity data must rerun"
+        );
     }
 }

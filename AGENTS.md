@@ -107,7 +107,7 @@ Maintain zero open issues/PRs. A weekly reminder workflow (`.github/workflows/tr
 | Named Constants | Adopted | `bash readonly` block above |
 | `./scripts/ai-commit.sh` Helper | Adopted | Available in `scripts/ai-commit.sh` |
 | `agents-docs/VERSION.md` Single-Source | Adopted | Root `VERSION` file is single source of truth |
-| `MAX_LINES_AGENTS_MD=150` Guard | Adopted | Enforced at 150 lines (currently <= 115) |
+| `MAX_LINES_AGENTS_MD=150` Guard | Adopted | Enforced at 150 lines |
 | Skill Frontmatter Rule | Adopted | Verified in all `.agents/skills/*/SKILL.md` |
 | Agent Config Dirs | Adopted | `.jules/`, `.opencode/`, `.qwen/` present |
 | `update-all-docs.sh` | Adopted | Available in `scripts/update-all-docs.sh` |

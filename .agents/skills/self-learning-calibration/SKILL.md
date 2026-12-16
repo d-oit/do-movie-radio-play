@@ -113,12 +113,14 @@ python3 scripts/generate_optimized_profiles.py \
 ```
 
 Generated profiles:
-- `config/profiles/modern-optimized.json`
-- `config/profiles/legacy-optimized.json`
+- `plans/research/profiles/modern-optimized.json`
+- `plans/research/profiles/legacy-optimized.json`
+
+These are archived research artifacts (ADR-0133), not active runtime profiles; use them for benchmarking and research comparisons rather than production defaults.
 
 ### Running calibration
 ```bash
-cargo run --bin calibrate -- corrections/ documentary
+cargo run --bin timeline -- calibrate corrections/ --profile documentary
 ```
 
 Output: `analysis/learnings/latest-calibration.json`

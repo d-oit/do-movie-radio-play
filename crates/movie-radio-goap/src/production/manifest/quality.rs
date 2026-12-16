@@ -1,5 +1,6 @@
 //! Quality-gate, warning and usage summaries for a run manifest.
 
+use anyhow::Result;
 use serde::Deserialize;
 use std::path::Path;
 
@@ -15,10 +16,13 @@ pub(super) fn quality_gates(
     run_dir: &Path,
     artifacts: &[ArtifactChecksum],
     status: RunStatus,
-) -> Vec<QualityGate> {
+) -> Result<Vec<QualityGate>> {
     let mut gates = Vec::new();
     gates.push(
-        match read_json_optional::<VerificationReport>(&run_dir.join("verification.json")) {
+        match read_json_optional::<VerificationReport>(
+            &run_dir.join("verification.json"),
+            "verification.json",
+        )? {
             Some(report) => {
                 let summary = &report.summary;
                 let gate_status = if summary.rejected_count > 0 {
@@ -48,7 +52,10 @@ pub(super) fn quality_gates(
         },
     );
     gates.push(
-        match read_json_optional::<MasteringReport>(&run_dir.join("mastering-report.json")) {
+        match read_json_optional::<MasteringReport>(
+            &run_dir.join("mastering-report.json"),
+            "mastering-report.json",
+        )? {
             Some(report) => QualityGate {
                 name: "mastering".to_string(),
                 status: match report.overall {
@@ -92,7 +99,7 @@ pub(super) fn quality_gates(
         },
         detail: format!("run status {status:?}"),
     });
-    gates
+    Ok(gates)
 }
 
 pub(super) fn warnings(
@@ -129,13 +136,14 @@ pub(super) fn usage(
     run_dir: &Path,
     metadata: &RunMetadata,
     sfx_assets_used: usize,
-) -> UsageEstimate {
-    let entries = read_json_optional::<NarrationIndex>(&run_dir.join("narration.json"))
-        .map(|index| index.entries)
-        .unwrap_or_default();
+) -> Result<UsageEstimate> {
+    let entries =
+        read_json_optional::<NarrationIndex>(&run_dir.join("narration.json"), "narration.json")?
+            .map(|index| index.entries)
+            .unwrap_or_default();
     let succeeded = entries.iter().filter(|entry| entry.file.is_some()).count() as u64;
     let requests = entries.len() as u64;
-    UsageEstimate {
+    Ok(UsageEstimate {
         narration_requests: requests,
         narration_succeeded: succeeded,
         narration_failed: requests.saturating_sub(succeeded),
@@ -146,7 +154,7 @@ pub(super) fn usage(
         } else {
             None
         },
-    }
+    })
 }
 
 #[derive(Debug, Deserialize)]

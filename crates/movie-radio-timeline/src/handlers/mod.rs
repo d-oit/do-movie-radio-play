@@ -13,6 +13,7 @@ mod cues;
 pub mod extract;
 pub mod learning;
 pub mod mastering;
+pub(crate) mod paths;
 pub mod produce;
 pub mod radio_play;
 pub mod report;

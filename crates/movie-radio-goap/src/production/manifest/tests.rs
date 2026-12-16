@@ -271,6 +271,7 @@ fn unreadable_stage_artifact_is_not_present() {
                 "decoded_audio".to_string(),
                 "/nonexistent/decoded.wav".to_string(),
             )]),
+            integrity: BTreeMap::new(),
             provider: None,
         },
     );
@@ -316,4 +317,93 @@ fn versioned_schema_covers_every_manifest_field() {
         assert!(properties.contains_key(key), "schema lacks '{key}'");
         assert!(required.contains(&key.as_str()), "'{key}' is not required");
     }
+}
+
+#[test]
+fn missing_optional_inputs_keep_documented_legacy_defaults() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    complete_run(dir.path());
+    for name in [
+        "run-metadata.json",
+        "track-map.json",
+        "sfx-assets.json",
+        "scripts.json",
+        "narration.json",
+        "verification.json",
+        "mastering-report.json",
+    ] {
+        let path = dir.path().join(name);
+        if path.exists() {
+            fs::remove_file(path).expect("remove optional input");
+        }
+    }
+    let manifest = build_manifest(dir.path()).expect("legacy defaults");
+    assert!(manifest.narration.is_empty());
+    assert!(manifest.sfx.is_empty());
+    assert!(manifest.sfx_assets.is_empty());
+    assert_eq!(manifest.usage.narration_requests, 0);
+    assert_eq!(manifest.providers.cue_source, "unknown");
+    assert!(manifest
+        .quality_gates
+        .iter()
+        .filter(|gate| gate.name == "verification" || gate.name == "mastering")
+        .all(|gate| gate.status == GateStatus::Skipped));
+}
+
+#[test]
+fn corrupt_manifest_inputs_fail_with_named_error_and_keep_last_manifest() {
+    let inputs = [
+        "run-metadata.json",
+        "track-map.json",
+        "sfx-assets.json",
+        "scripts.json",
+        "narration.json",
+        "verification.json",
+        "mastering-report.json",
+    ];
+    for name in inputs {
+        for mode in ["malformed", "wrong-shape", "directory"] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            complete_run(dir.path());
+            let manifest = build_manifest(dir.path()).expect("valid build");
+            write_manifest_and_report(dir.path(), &manifest).expect("write manifest");
+            let before = fs::read(dir.path().join(MANIFEST_FILE)).expect("manifest bytes");
+            let path = dir.path().join(name);
+            if !path.exists() {
+                fs::write(&path, b"{}").expect("create present input");
+            }
+            match mode {
+                "malformed" => fs::write(&path, b"{not json").expect("corrupt"),
+                "wrong-shape" => fs::write(&path, b"{}").expect("wrong shape"),
+                "directory" => {
+                    fs::remove_file(&path).expect("remove file");
+                    fs::create_dir(&path).expect("replace with directory");
+                }
+                _ => unreachable!(),
+            }
+            let error = build_manifest(dir.path()).expect_err("corrupt input must fail");
+            let message = format!("{error:#}");
+            assert!(message.contains(name), "{mode} {name}: {message}");
+            assert_eq!(
+                fs::read(dir.path().join(MANIFEST_FILE)).expect("manifest bytes"),
+                before,
+                "{mode} {name} must not replace the last valid manifest"
+            );
+        }
+    }
+}
+
+#[test]
+fn valid_empty_collections_are_accepted() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    complete_run(dir.path());
+    fs::write(dir.path().join("scripts.json"), b"[]").expect("empty scripts");
+    fs::write(dir.path().join("narration.json"), br#"{"entries":[]}"#).expect("empty narration");
+    fs::write(dir.path().join("track-map.json"), br#"{"entries":[]}"#).expect("empty map");
+    fs::write(dir.path().join("sfx-assets.json"), b"[]").expect("empty sfx assets");
+    let manifest = build_manifest(dir.path()).expect("empty collections are valid");
+    assert!(manifest.narration.is_empty());
+    assert!(manifest.sfx.is_empty());
+    assert_eq!(manifest.usage.narration_requests, 0);
+    assert_eq!(manifest.status, RunStatus::Complete);
 }

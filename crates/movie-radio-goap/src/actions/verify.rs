@@ -193,11 +193,8 @@ impl VerifyQuality {
             .unwrap_or_default();
 
         let track_map = ctx.track_map.clone().unwrap_or_else(|| {
-            crate::assemble::RadioPlayAssembler::new(ctx.sample_rate, 50, 0.3).build_track_map(
-                original.len(),
-                &[],
-                &[],
-            )
+            crate::assemble::RadioPlayAssembler::new(ctx.sample_rate, 50, 0.3)
+                .build_track_map::<crate::assemble::NarrationSegment>(original.len(), &[], &[])
         });
 
         let config = PreservationConfig::default();

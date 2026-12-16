@@ -1,9 +1,12 @@
 //! The per-run pipeline context: decoded audio, timeline, narration, and the
 //! artifacts later stages read and update.
 
+use anyhow::{Context, Result};
 use movie_radio_types::{AnalysisConfig, GapAnalysisOutput, SeparationTrack, TimelineOutput};
 use movie_radio_verification::VerificationReport;
 use std::path::PathBuf;
+
+use crate::narration_store::NarrationSource;
 
 /// Default safety margin around speech-to-text derived dialogue cues.
 pub const DEFAULT_DERIVED_CUE_PAD_MS: u64 = 800;
@@ -21,6 +24,11 @@ pub struct PipelineContext {
     /// Narration audio aligned 1:1 with `scripts` (same order/length);
     /// `None` marks a script whose synthesis failed.
     pub narration_audio: Vec<Option<movie_radio_voice::AudioOutput>>,
+    /// File-backed samples for `narration_audio` entries. When present, a
+    /// clip's samples live in the referenced file instead of `narration_audio`.
+    pub(crate) narration_sources: Vec<Option<NarrationSource>>,
+    /// Temporary directory holding the raw-f32 narration spools for this run.
+    pub(crate) narration_spool: Option<tempfile::TempDir>,
     /// Provider for each `narration_audio` entry; keeps trace attribution honest.
     pub narration_provider: Vec<Option<String>>,
     pub original_audio: Option<crate::OriginalAudio>,
@@ -92,6 +100,8 @@ impl PipelineContext {
             gap_analysis: None,
             scripts: None,
             narration_audio: Vec::new(),
+            narration_sources: Vec::new(),
+            narration_spool: None,
             narration_provider: Vec::new(),
             original_audio: None,
             voice_config: None,
@@ -118,5 +128,18 @@ impl PipelineContext {
             visual: crate::narrate::visual::VisualPipelineState::default(),
             diarization: None,
         }
+    }
+
+    /// Returns the directory for this run's raw-f32 narration clips, creating
+    /// the temporary directory on first use.
+    pub(crate) fn ensure_narration_spool(&mut self) -> Result<PathBuf> {
+        if self.narration_spool.is_none() {
+            self.narration_spool =
+                Some(tempfile::tempdir().context("create narration spool directory")?);
+        }
+        self.narration_spool
+            .as_ref()
+            .map(|dir| dir.path().to_path_buf())
+            .context("narration spool directory unavailable")
     }
 }

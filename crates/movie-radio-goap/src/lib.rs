@@ -236,10 +236,12 @@ pub trait Action: std::fmt::Debug + Send + Sync {
 
 pub mod actions;
 pub mod assemble;
+mod assemble_spool;
 mod assemble_stream;
 mod context;
 pub mod gaps;
 pub mod narrate;
+pub(crate) mod narration_store;
 pub mod orchestrator;
 mod original_audio;
 pub mod planner;

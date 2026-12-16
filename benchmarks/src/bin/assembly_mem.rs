@@ -6,12 +6,12 @@
 //! invokes it once per duration under GNU `time` and merges the measured
 //! peak RSS into the result.
 //!
-//! Usage: assembly_mem <duration_seconds> [sample_rate] [--mode buffered|streaming]
+//! Usage: assembly_mem <duration_seconds> [sample_rate] [--mode buffered|streaming] [--with-sfx]
 
 use std::time::Instant;
 
 use clap::Parser;
-use movie_radio_goap::assemble::{NarrationSegment, RadioPlayAssembler};
+use movie_radio_goap::assemble::{NarrationSegment, RadioPlayAssembler, SfxSegment};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 enum Mode {
@@ -33,6 +33,10 @@ struct Args {
     /// Assembly strategy to measure.
     #[arg(long, value_enum, default_value_t = Mode::Streaming)]
     mode: Mode,
+    /// Include a short SFX effect at the end of the film, which used to force
+    /// a full-length SFX track allocation.
+    #[arg(long)]
+    with_sfx: bool,
 }
 
 fn main() {
@@ -40,6 +44,7 @@ fn main() {
         duration_seconds: duration_secs,
         sample_rate,
         mode,
+        with_sfx,
     } = Args::parse();
 
     let total_samples = duration_secs as usize * sample_rate as usize;
@@ -76,16 +81,34 @@ fn main() {
         .with_time_stretch(true, 0)
         .with_dialogue_safety(250, 1.25);
 
+    let sfx: Vec<SfxSegment> = if with_sfx {
+        let len = 2 * sample_rate as usize;
+        let start_sample = total_samples.saturating_sub(len);
+        let samples = (0..len)
+            .map(|i| {
+                let t = i as f32 / sample_rate as f32;
+                0.25 * (2.0 * std::f32::consts::PI * 660.0 * t).sin()
+            })
+            .collect();
+        vec![SfxSegment {
+            start_sample,
+            samples,
+            provenance: None,
+        }]
+    } else {
+        Vec::new()
+    };
+
     let started = Instant::now();
     let samples_written = match mode {
         Mode::Buffered => assembler
-            .assemble_with_sfx(&original, &narrations, &[])
+            .assemble_with_sfx(&original, &narrations, &sfx)
             .expect("assemble")
             .len(),
         Mode::Streaming => {
             let mut sink = std::io::BufWriter::new(std::io::sink());
             assembler
-                .assemble_with_sfx_to_writer(&original[..], &narrations, &[], &mut sink)
+                .assemble_with_sfx_to_writer(&original[..], &narrations, &sfx, &mut sink)
                 .expect("stream assemble");
             total_samples
         }

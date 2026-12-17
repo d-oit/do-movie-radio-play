@@ -28,7 +28,12 @@ Usage:
   python3 scripts/eval-skills.py --strict-warnings  # warnings become failures
 
 Exit codes: 0 = pass, 1 = failures (or warnings under --strict-warnings),
-2 = usage error.
+2 = usage error, 3 = configuration error (no skills discovered).
+
+Missing or empty discovery is a configuration error, never a pass: an empty
+catalog cannot demonstrate that the skills were checked. With --output the
+report is still written, but marked `valid: false` with an `error`, so a stale
+passing report from an earlier run cannot be mistaken for this result.
 """
 
 from __future__ import annotations
@@ -368,6 +373,28 @@ def discover_skills() -> list[Path]:
     return sorted(d for d in SKILLS_DIR.iterdir() if d.is_dir() and not d.name.startswith(("_", ".")))
 
 
+def discovery_error() -> str:
+    return (
+        f"no skills discovered under {display_path(SKILLS_DIR)}; expected at least "
+        "one non-hidden .agents/skills/<name>/ directory"
+    )
+
+
+def write_invalid_report(path: Path | None, error: str) -> None:
+    """Rewrite `path` as an invalid report so an earlier pass cannot be read."""
+    if path is None:
+        return
+    report = {
+        "mode": "deterministic-offline",
+        "valid": False,
+        "error": error,
+        "skills": [],
+        "summary": {"skills_evaluated": 0, "passed": 0, "warned": 0, "failed": 0},
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
 def print_summary(report: dict) -> None:
     print("Skill Evaluation Summary")
     print("=" * 60)
@@ -400,8 +427,16 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         skills = [d for d in skills if d.name in set(args.skill)]
 
+    if not skills:
+        error = discovery_error()
+        write_invalid_report(args.output, error)
+        print(f"ERROR: {error}", file=sys.stderr)
+        print("RESULT: INVALID")
+        return 3
+
     report = {
         "mode": "deterministic-offline",
+        "valid": True,
         "include_model_evals": args.include_model_evals,
         "skills": [evaluate_skill(d, args.include_model_evals, args.strict_warnings) for d in skills],
     }

@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Unit tests for scripts/eval-skills.py (offline, deterministic)."""
 
+import contextlib
 import importlib.util
+import io
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -241,6 +244,64 @@ class EvalSkillsTestCase(unittest.TestCase):
         proc = run_eval("--skill", "no-such-skill")
         self.assertEqual(proc.returncode, 2)
         self.assertIn("Unknown skill", proc.stderr)
+
+    def test_exit_codes_distinguish_pass_and_failure(self) -> None:
+        self.patch_skills_dir()
+        self.assertEqual(self.module.main([]), 0)
+        skill_dir = self.root / "sample-skill"
+        text = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+        (skill_dir / "SKILL.md").write_text(
+            text.replace("## Red Flags", "## Red Herrings"), encoding="utf-8"
+        )
+        self.assertEqual(self.module.main([]), 1)
+
+    def assert_invalid_discovery(self) -> dict:
+        self.patch_skills_dir()
+        out = Path(self._tmp.name) / "invalid-report.json"
+        self.assertEqual(self.module.main(["--output", str(out)]), 3)
+        report = json.loads(out.read_text(encoding="utf-8"))
+        self.assertFalse(report["valid"])
+        self.assertIn("no skills discovered", report["error"])
+        self.assertEqual(report["skills"], [])
+        return report
+
+    def test_missing_skills_root_is_a_configuration_error(self) -> None:
+        self.patch_skills_dir()
+        self.module.SKILLS_DIR = Path(self._tmp.name) / "absent" / "skills"
+        out = Path(self._tmp.name) / "missing-root.json"
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = self.module.main(["--output", str(out)])
+        self.assertEqual(code, 3)
+        self.assertIn("no skills discovered", stderr.getvalue())
+        self.assertIn("RESULT: INVALID", stdout.getvalue())
+        self.assertFalse(json.loads(out.read_text(encoding="utf-8"))["valid"])
+
+    def test_empty_skills_root_is_a_configuration_error(self) -> None:
+        for entry in (self.root).iterdir():
+            shutil.rmtree(entry)
+        self.assert_invalid_discovery()
+
+    def test_hidden_only_skills_root_is_a_configuration_error(self) -> None:
+        for entry in (self.root).iterdir():
+            shutil.rmtree(entry)
+        (self.root / ".hidden").mkdir()
+        (self.root / "_private").mkdir()
+        self.assert_invalid_discovery()
+
+    def test_valid_report_is_marked_valid(self) -> None:
+        self.patch_skills_dir()
+        self.assertTrue(self.report_for()["valid"])
+
+    def test_invalid_run_replaces_a_previous_passing_report(self) -> None:
+        self.patch_skills_dir()
+        out = Path(self._tmp.name) / "previous-pass.json"
+        self.assertEqual(self.module.main(["--output", str(out)]), 0)
+        self.assertTrue(json.loads(out.read_text(encoding="utf-8"))["valid"])
+        for entry in (self.root).iterdir():
+            shutil.rmtree(entry)
+        self.assertEqual(self.module.main(["--output", str(out)]), 3)
+        self.assertFalse(json.loads(out.read_text(encoding="utf-8"))["valid"])
 
     def test_real_repo_catalog_has_no_failures(self) -> None:
         proc = run_eval()

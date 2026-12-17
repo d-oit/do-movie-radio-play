@@ -29,7 +29,10 @@ make skill-evals
 ```
 
 Exit codes: `0` pass, `1` failures (or warnings under `--strict-warnings`),
-`2` usage error.
+`2` usage or configuration error (including missing, empty, or hidden-only
+skill directories). A configuration error overwrites `--output` with an
+invalid report (`"valid": false`, `"status": "error"`) so stale passing
+reports cannot be mistaken for current results.
 
 ## Check kinds
 

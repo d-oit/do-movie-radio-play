@@ -28,7 +28,7 @@ Usage:
   python3 scripts/eval-skills.py --strict-warnings  # warnings become failures
 
 Exit codes: 0 = pass, 1 = failures (or warnings under --strict-warnings),
-2 = usage error.
+2 = usage or configuration error (including missing/empty skill discovery).
 """
 
 from __future__ import annotations
@@ -368,6 +368,26 @@ def discover_skills() -> list[Path]:
     return sorted(d for d in SKILLS_DIR.iterdir() if d.is_dir() and not d.name.startswith(("_", ".")))
 
 
+def discovery_diagnostic() -> str:
+    if not SKILLS_DIR.exists():
+        return f"skills directory is missing: {SKILLS_DIR}"
+    if not SKILLS_DIR.is_dir():
+        return f"skills path is not a directory: {SKILLS_DIR}"
+    entries = sorted(SKILLS_DIR.iterdir())
+    if not entries:
+        return f"skills directory is empty: {SKILLS_DIR}"
+    dirs = [p for p in entries if p.is_dir()]
+    ignored = [p.name for p in dirs if p.name.startswith(("_", "."))]
+    if dirs and len(ignored) == len(dirs):
+        return f"skills directory contains only hidden/ignored directories: {', '.join(ignored)} ({SKILLS_DIR})"
+    return f"no eligible skill directories discovered in {SKILLS_DIR}"
+
+
+def write_report(output: Path, report: dict) -> None:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
 def print_summary(report: dict) -> None:
     print("Skill Evaluation Summary")
     print("=" * 60)
@@ -399,6 +419,27 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Unknown skill(s): {', '.join(unknown)}", file=sys.stderr)
             return 2
         skills = [d for d in skills if d.name in set(args.skill)]
+    elif not skills:
+        diagnostic = discovery_diagnostic()
+        invalid_report = {
+            "mode": "deterministic-offline",
+            "include_model_evals": args.include_model_evals,
+            "valid": False,
+            "status": "error",
+            "error": diagnostic,
+            "skills": [],
+            "summary": {
+                "skills_evaluated": 0,
+                "passed": 0,
+                "warned": 0,
+                "failed": 1,
+                "errors": 1,
+            },
+        }
+        if args.output is not None:
+            write_report(args.output, invalid_report)
+        print(f"Configuration error: {diagnostic}", file=sys.stderr)
+        return 2
 
     report = {
         "mode": "deterministic-offline",
@@ -413,8 +454,7 @@ def main(argv: list[str] | None = None) -> int:
     }
 
     if args.output is not None:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        write_report(args.output, report)
 
     print_summary(report)
     if report["summary"]["failed"] > 0:

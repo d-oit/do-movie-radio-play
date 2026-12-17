@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Unit tests for scripts/eval-skills.py (offline, deterministic)."""
 
+import contextlib
 import importlib.util
+import io
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -98,6 +101,13 @@ class EvalSkillsTestCase(unittest.TestCase):
         module.SKILLS_DIR = self.root
         self.module = module
 
+    def run_main_quiet(self, *cli_args: str) -> tuple[int, str, str]:
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            returncode = self.module.main(list(cli_args))
+        return returncode, stdout.getvalue(), stderr.getvalue()
+
     def report_for(self, *cli_args: str) -> dict:
         out = Path(self._tmp.name) / "latest-report.json"
         self.module.main([*cli_args, "--output", str(out)])
@@ -109,6 +119,67 @@ class EvalSkillsTestCase(unittest.TestCase):
     def test_valid_skill_passes(self) -> None:
         self.patch_skills_dir()
         self.assertEqual(self.sample(self.report_for())["status"], "pass")
+
+    def test_valid_skill_returns_zero(self) -> None:
+        self.patch_skills_dir()
+        out = Path(self._tmp.name) / "pass.json"
+        returncode, _, _ = self.run_main_quiet("--output", str(out))
+        self.assertEqual(returncode, 0)
+
+    def test_failed_assertion_returns_one(self) -> None:
+        (self.root / "sample-skill" / "references" / "guide.md").unlink()
+        self.patch_skills_dir()
+        out = Path(self._tmp.name) / "fail.json"
+        returncode, _, _ = self.run_main_quiet("--output", str(out))
+        self.assertEqual(returncode, 1)
+
+    def test_missing_skills_root_is_configuration_error(self) -> None:
+        shutil.rmtree(self.root)
+        self.patch_skills_dir()
+        out = Path(self._tmp.name) / "missing.json"
+        returncode, stdout, stderr = self.run_main_quiet("--output", str(out))
+        self.assertEqual(returncode, 2)
+        self.assertIn("Configuration error", stderr)
+        self.assertIn("missing", stderr)
+        self.assertNotIn("RESULT: PASS", stdout)
+        report = json.loads(out.read_text(encoding="utf-8"))
+        self.assertFalse(report["valid"])
+        self.assertEqual(report["status"], "error")
+
+    def test_empty_skills_root_is_configuration_error(self) -> None:
+        shutil.rmtree(self.root / "sample-skill")
+        self.patch_skills_dir()
+        out = Path(self._tmp.name) / "empty.json"
+        returncode, stdout, stderr = self.run_main_quiet("--output", str(out))
+        self.assertEqual(returncode, 2)
+        self.assertIn("Configuration error", stderr)
+        self.assertIn("empty", stderr)
+        self.assertNotIn("RESULT: PASS", stdout)
+        report = json.loads(out.read_text(encoding="utf-8"))
+        self.assertFalse(report["valid"])
+        self.assertEqual(report["status"], "error")
+
+    def test_hidden_only_skills_root_is_configuration_error(self) -> None:
+        shutil.rmtree(self.root / "sample-skill")
+        (self.root / ".hidden-skill").mkdir()
+        self.patch_skills_dir()
+        out = Path(self._tmp.name) / "hidden.json"
+        returncode, stdout, stderr = self.run_main_quiet("--output", str(out))
+        self.assertEqual(returncode, 2)
+        self.assertIn("Configuration error", stderr)
+        self.assertIn("hidden", stderr)
+        self.assertNotIn("RESULT: PASS", stdout)
+        report = json.loads(out.read_text(encoding="utf-8"))
+        self.assertFalse(report["valid"])
+        self.assertEqual(report["status"], "error")
+
+    def test_skill_filter_remains_selective(self) -> None:
+        self.patch_skills_dir()
+        out = Path(self._tmp.name) / "filtered.json"
+        returncode, _, _ = self.run_main_quiet("--skill", "sample-skill", "--output", str(out))
+        self.assertEqual(returncode, 0)
+        report = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual([skill["skill"] for skill in report["skills"]], ["sample-skill"])
 
     def test_malformed_frontmatter_fails(self) -> None:
         skill_dir = self.root / "sample-skill"
@@ -241,6 +312,36 @@ class EvalSkillsTestCase(unittest.TestCase):
         proc = run_eval("--skill", "no-such-skill")
         self.assertEqual(proc.returncode, 2)
         self.assertIn("Unknown skill", proc.stderr)
+
+    def test_configuration_error_overwrites_previous_passing_report_in_temp_tree(self) -> None:
+        repo = Path(self._tmp.name) / "temp-repo"
+        (repo / "scripts").mkdir(parents=True)
+        (repo / "scripts" / "eval-skills.py").write_text(EVAL_SCRIPT.read_text(encoding="utf-8"), encoding="utf-8")
+        (repo / "AGENTS.md").write_text("# AGENTS.md\n", encoding="utf-8")
+        shutil.copytree(self.root, repo / ".agents" / "skills")
+        report_path = repo / "analysis" / "validation" / "skill-evals.json"
+
+        def run_temp(*cli_args: str) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                [sys.executable, str(repo / "scripts" / "eval-skills.py"), *cli_args],
+                capture_output=True,
+                text=True,
+                cwd=repo,
+            )
+
+        passing = run_temp("--output", str(report_path))
+        self.assertEqual(passing.returncode, 0, passing.stdout + passing.stderr)
+        self.assertEqual(json.loads(report_path.read_text(encoding="utf-8"))["summary"]["passed"], 1)
+
+        shutil.rmtree(repo / ".agents" / "skills" / "sample-skill")
+        failing = run_temp("--output", str(report_path))
+        self.assertEqual(failing.returncode, 2)
+        self.assertIn("Configuration error", failing.stderr)
+        self.assertNotIn("RESULT: PASS", failing.stdout)
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        self.assertFalse(report["valid"])
+        self.assertEqual(report["status"], "error")
+        self.assertEqual(report["summary"]["skills_evaluated"], 0)
 
     def test_real_repo_catalog_has_no_failures(self) -> None:
         proc = run_eval()

@@ -443,6 +443,7 @@ def main(argv: list[str] | None = None) -> int:
 
     report = {
         "mode": "deterministic-offline",
+        "valid": True,
         "include_model_evals": args.include_model_evals,
         "skills": [evaluate_skill(d, args.include_model_evals, args.strict_warnings) for d in skills],
     }

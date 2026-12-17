@@ -125,6 +125,7 @@ class EvalSkillsTestCase(unittest.TestCase):
         out = Path(self._tmp.name) / "pass.json"
         returncode, _, _ = self.run_main_quiet("--output", str(out))
         self.assertEqual(returncode, 0)
+        self.assertTrue(json.loads(out.read_text(encoding="utf-8"))["valid"])
 
     def test_failed_assertion_returns_one(self) -> None:
         (self.root / "sample-skill" / "references" / "guide.md").unlink()

@@ -32,7 +32,8 @@ Exit codes: `0` pass, `1` failures (or warnings under `--strict-warnings`),
 `2` usage or configuration error (including missing, empty, or hidden-only
 skill directories). A configuration error overwrites `--output` with an
 invalid report (`"valid": false`, `"status": "error"`) so stale passing
-reports cannot be mistaken for current results.
+reports cannot be mistaken for current results. Successful reports carry
+`"valid": true`, so a report predating this marker is never read as a pass.
 
 ## Check kinds
 

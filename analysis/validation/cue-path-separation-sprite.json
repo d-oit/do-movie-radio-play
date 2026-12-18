@@ -1,0 +1,122 @@
+{
+  "baseline": {
+    "cue_segments": 35,
+    "cue_vetoed_ms": 118920.0,
+    "dialogue_leak_ratio": 0.0799,
+    "dialogue_time_recall": 0.8858,
+    "narratable_ms": 288540.0,
+    "narratable_retained_ms": 156066.0,
+    "narratable_retained_ratio": 0.5409,
+    "narration_on_dialogue_ms": 13554.0,
+    "narration_window_ms": 169620.0,
+    "scoring_mode": "detector_plus_cues"
+  },
+  "date": "2026-12-18",
+  "film": "sprite_fright_2021_en",
+  "issue": 529,
+  "note": "The committed cue-path-sweep-real.json records 8.45% leak and 117.59 s retained from before the >10 s duration-gate change; the current transcribe_cues.py derives 136 cues and reproduces the baseline above.",
+  "provenance": {
+    "cue_source": "derived_whisper",
+    "detector_timeline": "analysis/validation/detector/sprite_fright_2021_en.json",
+    "gate_max_cue_seconds": 10.0,
+    "min_vad_evidence": 0.1,
+    "model": "base",
+    "model_revision": "ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66",
+    "pad_s": 0.8,
+    "separation": {
+      "device": "cpu",
+      "frame_ms": 20,
+      "model": "htdemucs",
+      "speech_spans": 626,
+      "threshold_db": -40
+    }
+  },
+  "separation_default": {
+    "cue_segments": 35,
+    "cue_vetoed_ms": 118920.0,
+    "dialogue_leak_ratio": 0.0099,
+    "dialogue_time_recall": 0.8858,
+    "narratable_ms": 288540.0,
+    "narratable_retained_ms": 67940.0,
+    "narratable_retained_ratio": 0.2355,
+    "narration_on_dialogue_ms": 680.0,
+    "narration_window_ms": 68620.0,
+    "scoring_mode": "detector_cues_separation",
+    "separation_vetoed_ms": 101000.0
+  },
+  "threshold_sweep": [
+    {
+      "dialogue_leak_ratio": 0.0004,
+      "narratable_retained_ms": 50000.0,
+      "narratable_retained_ratio": 0.1733,
+      "narration_on_dialogue_ms": 20.0,
+      "separation_vetoed_ms": 119600.0,
+      "threshold_db": -50
+    },
+    {
+      "dialogue_leak_ratio": 0.0038,
+      "narratable_retained_ms": 58240.0,
+      "narratable_retained_ratio": 0.2018,
+      "narration_on_dialogue_ms": 220.0,
+      "separation_vetoed_ms": 111160.0,
+      "threshold_db": -45
+    },
+    {
+      "dialogue_leak_ratio": 0.0099,
+      "narratable_retained_ms": 67940.0,
+      "narratable_retained_ratio": 0.2355,
+      "narration_on_dialogue_ms": 680.0,
+      "separation_vetoed_ms": 101000.0,
+      "threshold_db": -40
+    },
+    {
+      "dialogue_leak_ratio": 0.018,
+      "narratable_retained_ms": 76813.0,
+      "narratable_retained_ratio": 0.2662,
+      "narration_on_dialogue_ms": 1407.0,
+      "separation_vetoed_ms": 91400.0,
+      "threshold_db": -35
+    },
+    {
+      "dialogue_leak_ratio": 0.0252,
+      "narratable_retained_ms": 89034.0,
+      "narratable_retained_ratio": 0.3086,
+      "narration_on_dialogue_ms": 2306.0,
+      "separation_vetoed_ms": 78280.0,
+      "threshold_db": -30
+    },
+    {
+      "dialogue_leak_ratio": 0.0429,
+      "narratable_retained_ms": 105162.0,
+      "narratable_retained_ratio": 0.3645,
+      "narration_on_dialogue_ms": 4718.0,
+      "separation_vetoed_ms": 59740.0,
+      "threshold_db": -25
+    },
+    {
+      "dialogue_leak_ratio": 0.0586,
+      "narratable_retained_ms": 125247.0,
+      "narratable_retained_ratio": 0.4341,
+      "narration_on_dialogue_ms": 7793.0,
+      "separation_vetoed_ms": 36580.0,
+      "threshold_db": -20
+    },
+    {
+      "dialogue_leak_ratio": 0.067,
+      "narratable_retained_ms": 142507.0,
+      "narratable_retained_ratio": 0.4939,
+      "narration_on_dialogue_ms": 10233.0,
+      "separation_vetoed_ms": 16880.0,
+      "threshold_db": -15
+    },
+    {
+      "dialogue_leak_ratio": 0.0779,
+      "narratable_retained_ms": 155271.0,
+      "narratable_retained_ratio": 0.5381,
+      "narration_on_dialogue_ms": 13109.0,
+      "separation_vetoed_ms": 1240.0,
+      "threshold_db": -10
+    }
+  ],
+  "total_ms": 629861
+}

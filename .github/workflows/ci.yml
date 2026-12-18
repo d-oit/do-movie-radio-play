@@ -401,6 +401,8 @@ jobs:
         run: python3 scripts/test_diarize_cues.py
       - name: Separation sidecar helpers
         run: python3 scripts/test_demucs_vocals.py
+      - name: Separation loss helpers
+        run: python3 scripts/test_separation_loss.py
       - name: Deterministic cue-path regression gate
         run: |
           python3 scripts/evaluate_cue_path.py fixtures \

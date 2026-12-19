@@ -106,4 +106,7 @@ needs span-level agreement or a non-binary veto rather than a single global
 threshold. Any policy or threshold must be calibrated on dev data only and
 then confirmed on the untouched holdout.
 
+The non-binary policy sweep is recorded in
+`plans/research/separation-policy-dev.md`.
+
 Full per-span rows: `analysis/validation/separation-loss-elephants-dream-dev.json`.

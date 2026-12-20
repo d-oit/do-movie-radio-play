@@ -122,5 +122,8 @@ combination thresholds were selected after inspecting one dev film, so they
 must not be shipped as defaults before holdout evaluation. `--separation-track`
 remains opt-in and unchanged.
 
+The next dev-only calibration step is recorded in
+`plans/research/separation-calibration-dev.md`.
+
 Full rows and metadata:
 `analysis/validation/separation-policy-elephants-dream-dev.json`.

@@ -126,3 +126,13 @@ narration.
 
 Full grid rows, operating points, plateau and fold metrics:
 `analysis/validation/separation-calibration-elephants-dream-dev.json`.
+
+## Holdout confirmation (2026-12-21)
+
+Recorded in `plans/research/separation-holdout-confirmation.md` and
+`analysis/validation/separation-confirmation-sprite-holdout.json`. On Sprite
+Fright the balanced policy gives 0.39% leak / 66.34 s retained versus binary
+0.44% / 54.90 s and no-veto 8.45% / 117.59 s (51.25 s of bleed remains). The
+calibrated policy is exposed only through `radio-play --separation-policy calibrated`
+(env `MRPLAY_SEPARATION_POLICY`); `--separation-track` stays opt-in and the
+default policy remains `binary`.

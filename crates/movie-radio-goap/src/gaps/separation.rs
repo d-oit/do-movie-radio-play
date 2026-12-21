@@ -1,6 +1,35 @@
-use movie_radio_types::{SeparationTrack, VisualGap};
+use movie_radio_types::{SeparationPolicy, SeparationTrack, VisualGap};
 
 use super::subtract_cues;
+
+fn spans_in_range(spans: &[(u64, u64)], start_ms: u64, end_ms: u64) -> &[(u64, u64)] {
+    let first = spans.partition_point(|&(_, end)| end <= start_ms);
+    let last = spans.partition_point(|&(start, _)| start < end_ms);
+    if first < last {
+        &spans[first..last]
+    } else {
+        &[]
+    }
+}
+
+fn veto_with_spans(gaps: &[VisualGap], spans: &[(u64, u64)], min_piece_ms: u64) -> Vec<VisualGap> {
+    let mut out = Vec::with_capacity(gaps.len());
+    for gap in gaps {
+        let overlapping = spans_in_range(spans, gap.start_ms, gap.end_ms);
+        if overlapping.is_empty() {
+            out.push(gap.clone());
+        } else {
+            out.extend(subtract_cues(
+                std::slice::from_ref(gap),
+                overlapping,
+                0,
+                min_piece_ms,
+            ));
+        }
+    }
+    out.sort_by_key(|gap| gap.start_ms);
+    out
+}
 
 /// Opt-in independent veto: removes vocals found by speech separation from the
 /// gaps. Unlike subtitle cues this signal comes from the audio itself, so it
@@ -13,22 +42,21 @@ pub fn veto_separation_speech(
     track: &SeparationTrack,
     min_piece_ms: u64,
 ) -> Vec<VisualGap> {
-    let mut out = Vec::with_capacity(gaps.len());
-    for gap in gaps {
-        let spans = track.spans_in(gap.start_ms, gap.end_ms);
-        if spans.is_empty() {
-            out.push(gap.clone());
-        } else {
-            out.extend(subtract_cues(
-                std::slice::from_ref(gap),
-                spans,
-                0,
-                min_piece_ms,
-            ));
-        }
-    }
-    out.sort_by_key(|g| g.start_ms);
-    out
+    veto_with_spans(gaps, track.spans(), min_piece_ms)
+}
+
+/// Same veto with a selectable policy. `cues_ms` are raw (unpadded) dialogue
+/// cues; the calibrated policy only vetoes spans near a cue and loud enough
+/// (see `SeparationPolicy`). Without cues the calibrated policy vetoes nothing.
+pub fn veto_separation_speech_with_policy(
+    gaps: &[VisualGap],
+    track: &SeparationTrack,
+    cues_ms: &[(u64, u64)],
+    policy: SeparationPolicy,
+    min_piece_ms: u64,
+) -> Vec<VisualGap> {
+    let spans = track.veto_spans(policy, cues_ms);
+    veto_with_spans(gaps, &spans, min_piece_ms)
 }
 
 #[cfg(test)]
@@ -86,5 +114,58 @@ mod tests {
             spans(&veto_separation_speech(&gaps, &far, 1_000)),
             spans(&gaps)
         );
+    }
+
+    #[test]
+    fn calibrated_policy_vetoes_only_loud_spans_near_a_cue() {
+        let mut frames = vec![-40.0_f32; 1_000];
+        frames[100..200].fill(-10.0);
+        frames[500..600].fill(-30.0);
+        frames[800..850].fill(-10.0);
+        let mut track =
+            SeparationTrack::new(vec![(2_000, 4_000), (10_000, 12_000), (16_000, 17_000)]);
+        track.frame_ms = 20;
+        track.frames_db = frames;
+        let cues = [(4_500, 5_000)];
+        let gaps = [gap(0, 20_000)];
+        let out = veto_separation_speech_with_policy(
+            &gaps,
+            &track,
+            &cues,
+            SeparationPolicy::Calibrated,
+            1_000,
+        );
+        assert_eq!(spans(&out), vec![(0, 2_000), (4_000, 20_000)]);
+        let binary = veto_separation_speech_with_policy(
+            &gaps,
+            &track,
+            &cues,
+            SeparationPolicy::Binary,
+            1_000,
+        );
+        assert_eq!(
+            spans(&binary),
+            vec![
+                (0, 2_000),
+                (4_000, 10_000),
+                (12_000, 16_000),
+                (17_000, 20_000)
+            ]
+        );
+    }
+
+    #[test]
+    fn calibrated_policy_without_cues_leaves_gaps_untouched() {
+        let mut track = SeparationTrack::new(vec![(2_000, 4_000)]);
+        track.frames_db = vec![-10.0_f32; 500];
+        let gaps = [gap(0, 10_000)];
+        let out = veto_separation_speech_with_policy(
+            &gaps,
+            &track,
+            &[],
+            SeparationPolicy::Calibrated,
+            1_000,
+        );
+        assert_eq!(spans(&out), vec![(0, 10_000)]);
     }
 }

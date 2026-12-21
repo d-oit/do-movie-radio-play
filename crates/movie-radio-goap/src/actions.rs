@@ -12,7 +12,7 @@ pub use synthesize::SynthesizeNarrator;
 pub use verify::{ApplyLearnings, VerifyQuality};
 
 use crate::gaps::{
-    split_gap_windows, subtract_cues, veto_separation_speech, GapIdentifier,
+    split_gap_windows, subtract_cues, veto_separation_speech_with_policy, GapIdentifier,
     MAX_NARRATION_WINDOW_MS,
 };
 use crate::narrate::NarrationGenerator;
@@ -148,7 +148,7 @@ impl Action for IdentifyVisualGaps {
         } else {
             SUBTITLE_PAD_MS
         };
-        let clear_gaps = match srt_content.as_deref() {
+        let (mut clear_gaps, raw_cues) = match srt_content.as_deref() {
             Some(srt) => {
                 let cues: Vec<(u64, u64)> = movie_radio_validation::srt::parse_srt_segments(srt)?
                     .iter()
@@ -161,16 +161,23 @@ impl Action for IdentifyVisualGaps {
                     after = kept.len(),
                     "gaps clipped against subtitle cues"
                 );
-                kept
+                (kept, cues)
             }
-            None => gap_analysis.gaps.clone(),
+            None => (gap_analysis.gaps.clone(), Vec::new()),
         };
-        let clear_gaps = match ctx.separation.as_ref() {
+        clear_gaps = match ctx.separation.as_ref() {
             Some(track) => {
-                let kept = veto_separation_speech(&clear_gaps, track, MIN_WINDOW_MS);
+                let kept = veto_separation_speech_with_policy(
+                    &clear_gaps,
+                    track,
+                    &raw_cues,
+                    ctx.separation_policy,
+                    MIN_WINDOW_MS,
+                );
                 info!(
                     before = clear_gaps.len(),
                     after = kept.len(),
+                    policy = ctx.separation_policy.as_str(),
                     "gaps clipped against separated vocals"
                 );
                 kept

@@ -29,6 +29,7 @@ pub struct RadioPlayOptions {
     pub derived_cue_pad_ms: Option<u64>,
     pub derived_cue_evidence_floor: Option<f32>,
     pub separation_track: Option<PathBuf>,
+    pub separation_policy: Option<String>,
     pub diarization: Option<PathBuf>,
 }
 
@@ -117,6 +118,8 @@ pub fn handle_radio_play(movie: PathBuf, opts: RadioPlayOptions) -> Result<()> {
         .as_deref()
         .map(movie_radio_types::SeparationTrack::load)
         .transpose()?;
+    ctx.separation_policy =
+        super::separation::resolve_separation_policy(opts.separation_policy.as_deref())?;
     if let Some(profile) = &opts.mastering_profile {
         if movie_radio_render::mastering::MasteringProfile::from_name(profile).is_none() {
             bail!(

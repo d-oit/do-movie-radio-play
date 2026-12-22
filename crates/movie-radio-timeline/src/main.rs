@@ -174,6 +174,7 @@ fn dispatch_command(cmd: Commands) -> Result<()> {
             derived_cue_pad_ms,
             derived_cue_evidence_floor,
             separation_track,
+            separation_policy,
             diarization,
         } => handlers::handle_radio_play(
             movie,
@@ -197,6 +198,7 @@ fn dispatch_command(cmd: Commands) -> Result<()> {
                 derived_cue_pad_ms,
                 derived_cue_evidence_floor,
                 separation_track,
+                separation_policy,
                 diarization,
             },
         ),

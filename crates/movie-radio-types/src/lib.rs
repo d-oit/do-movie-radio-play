@@ -40,7 +40,7 @@ pub use provider_registry::{ProviderEntry, ProviderRegistry};
 pub use segment::{
     AiVoiceOutput, GapAnalysisOutput, GapTrend, Segment, SegmentKind, TimelineOutput, VisualGap,
 };
-pub use separation::SeparationTrack;
+pub use separation::{SeparationPolicy, SeparationTrack};
 pub use sfx_types::{
     AiGenerateConfig, FreesoundConfig, LocalSfxConfig, MissingSfxPolicy, SfxAssetProvenance,
     SfxCandidate, SfxLicense, SfxProviderCapabilities, SfxQuery, SfxTransformation, SfxTrigger,

@@ -117,13 +117,16 @@ is in the artifact.
 3. `max_cue_gap_1s` — highest retention (308.97 s) with 1.56 s useful veto;
    lower leak reduction but a distinct tradeoff.
 
-These are candidates only; no holdout confirmation has been run. The
-combination thresholds were selected after inspecting one dev film, so they
-must not be shipped as defaults before holdout evaluation. `--separation-track`
-remains opt-in and unchanged.
+These were candidates for holdout confirmation. The combination thresholds were
+selected after inspecting one dev film, so they must not be shipped as defaults
+before holdout evaluation. `--separation-track` remains opt-in and unchanged.
 
 The next dev-only calibration step is recorded in
 `plans/research/separation-calibration-dev.md`.
+
+Holdout confirmation of the calibrated policy was recorded on 2026-12-21 in
+`plans/research/separation-holdout-confirmation.md`; the policy is available
+only through `--separation-policy calibrated`, and the default remains `binary`.
 
 Full rows and metadata:
 `analysis/validation/separation-policy-elephants-dream-dev.json`.

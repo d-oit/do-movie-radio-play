@@ -20,6 +20,9 @@ for audio description, synthesizes narrator voice tracks, and mixes final radio 
   downloads the `htdemucs` weights on first use from Meta's public weight host (not
   Hugging Face) and caches them. Build the track with
   `python3 scripts/research/demucs_vocals.py <movie> vocals.json`.
+  The default `binary` policy vetoes every vocal span; `--separation-policy calibrated`
+  applies the dev-calibrated, holdout-confirmed policy (peak >= -18 dB and within 10 s
+  of a dialogue cue; env `MRPLAY_SEPARATION_POLICY`).
 
 Development setup script:
 
@@ -56,7 +59,7 @@ The compiled binary is placed at `target/release/timeline`.
 - `learning-experiments`: List calibration runs, applied profile versions, and experiment records.
 - `merge-timeline <INPUT> --output <JSON>`: Merge adjacent non-voice segments using gap duration thresholds.
 - `export <INPUT> --output <FILE> --format <json|edl|vtt>`: Export timeline to JSON, EDL, or VTT format.
-- `radio-play <MOVIE>`: Execute GOAP-driven radio play production (gap identification, narration, TTS, assembly). Derived-cue tuning: `--derived-cue-pad-ms` (default 800) and `--derived-cue-evidence-floor` (default 0.1), overridable via `MRPLAY_DERIVED_CUE_PAD_MS` / `MRPLAY_DERIVED_CUE_EVIDENCE_FLOOR`. Optional `--diarization <TURNS_JSON>` (same sidecar output as `voice samples --diarization`) attaches the diarized speaker turns within ±5 s of each narrated gap to its narration script (`speaker_context`) and, with LLM narration, to the evidence the model may cite; labels are anonymous diarization ids, not character names, and without the flag nothing changes.
+- `radio-play <MOVIE>`: Execute GOAP-driven radio play production (gap identification, narration, TTS, assembly). Derived-cue tuning: `--derived-cue-pad-ms` (default 800) and `--derived-cue-evidence-floor` (default 0.1), overridable via `MRPLAY_DERIVED_CUE_PAD_MS` / `MRPLAY_DERIVED_CUE_EVIDENCE_FLOOR`. Optional vocal-separation veto: `--separation-track <JSON>` with `--separation-policy binary|calibrated` (default `binary`; `MRPLAY_SEPARATION_POLICY`). Optional `--diarization <TURNS_JSON>` (same sidecar output as `voice samples --diarization`) attaches the diarized speaker turns within ±5 s of each narrated gap to its narration script (`speaker_context`) and, with LLM narration, to the evidence the model may cite; labels are anonymous diarization ids, not character names, and without the flag nothing changes.
 - `preview --input <WAV>`: Stream audio file playback to system speakers (requires `playback` feature).
 - `config validate [--config <TOML>]`: Validate application configuration format and values.
 - `voice samples --character <NAME> --input <MOVIE> [--diarization <TURNS_JSON>] [--speaker <LABEL>]`: Extract per-character voice sample candidates. With `--diarization` (from `python3 scripts/research/diarize_cues.py <movie> turns.json`), clips come from single-speaker turns and carry speaker/purity metadata; `--speaker` pins extraction to one diarization label.

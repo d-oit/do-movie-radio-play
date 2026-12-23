@@ -89,6 +89,24 @@ fn load_calibration_threshold_delta(profile_path: Option<&std::path::Path>) -> R
     Ok(Some(profile.energy_threshold_delta))
 }
 
+pub(crate) fn load_validation_calibration(
+    path: Option<&std::path::Path>,
+) -> Result<movie_radio_validation::provenance::CalibrationIdentity> {
+    let Some(path) = path else {
+        return Ok(movie_radio_validation::provenance::CalibrationIdentity::not_used());
+    };
+    let profile: CalibrationProfile = read_json(path)
+        .with_context(|| format!("failed to read calibration profile: {}", path.display()))?;
+    Ok(
+        movie_radio_validation::provenance::CalibrationIdentity::used(
+            profile.name,
+            profile.profile_id,
+            profile.version,
+            profile.energy_threshold_delta,
+        ),
+    )
+}
+
 pub(crate) fn load_tag_rules(profile_path: Option<&std::path::Path>) -> Result<Option<TagRules>> {
     let Some(profile_path) = profile_path else {
         return Ok(None);

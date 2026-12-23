@@ -1,5 +1,6 @@
 pub mod compare;
 pub mod dataset;
+pub mod provenance;
 pub mod srt;
 pub mod synthetic;
 
@@ -15,6 +16,10 @@ use movie_radio_types::{Segment, SegmentKind, TimelineOutput};
 pub struct ValidationReport {
     pub profile: String,
     pub tolerance_ms: u64,
+    /// Versioned detector, input, truth and duration provenance. Omitted by
+    /// reports written before provenance existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<provenance::ValidationProvenance>,
     pub expected_segments: usize,
     pub predicted_segments: usize,
     pub overlap_ratio: f32,
@@ -62,6 +67,7 @@ pub fn validate_against_timeline_with_total(
     ValidationReport {
         profile: profile.to_string(),
         tolerance_ms,
+        provenance: None,
         expected_segments: truth.segments.len(),
         predicted_segments: predicted.segments.len(),
         overlap_ratio: metrics.overlap_ratio,
@@ -83,6 +89,22 @@ pub fn validate_against_timeline_with_total(
     }
 }
 
+/// As [`validate_against_timeline_with_total`], attaching provenance.
+#[allow(clippy::too_many_arguments)]
+pub fn validate_against_timeline_with_provenance(
+    predicted: &TimelineOutput,
+    truth: &TimelineOutput,
+    profile: &str,
+    tolerance_ms: u64,
+    total_ms: Option<u64>,
+    provenance: provenance::ValidationProvenance,
+) -> ValidationReport {
+    let mut report =
+        validate_against_timeline_with_total(predicted, truth, profile, tolerance_ms, total_ms);
+    report.provenance = Some(provenance);
+    report
+}
+
 pub fn validate_file(
     input_media: &Path,
     truth_json: &Path,
@@ -96,6 +118,45 @@ pub fn validate_file(
     let truth = read_timeline(truth_json)
         .with_context(|| format!("cannot read truth json {}", truth_json.display()))?;
     let report = validate_against_timeline(&predicted, &truth, profile, tolerance_ms);
+    write_json_pretty(output_report, &report)
+        .with_context(|| format!("cannot write {}", output_report.display()))?;
+    Ok(())
+}
+
+/// As [`validate_file`], recording versioned provenance in the report.
+/// `total_ms`, when given, also drives the speech-complement metrics.
+#[allow(clippy::too_many_arguments)]
+pub fn validate_file_with_provenance(
+    input_media: &Path,
+    truth_json: &Path,
+    output_report: &Path,
+    cfg: &movie_radio_types::AnalysisConfig,
+    tolerance_ms: u64,
+    profile: &str,
+    total_ms: Option<u64>,
+    calibration: provenance::CalibrationIdentity,
+) -> Result<()> {
+    let predicted = extract_timeline(input_media, cfg)
+        .with_context(|| format!("extract failed for {}", input_media.display()))?;
+    let truth = read_timeline(truth_json)
+        .with_context(|| format!("cannot read truth json {}", truth_json.display()))?;
+    let provenance = provenance::ValidationProvenance::build(
+        cfg,
+        calibration,
+        provenance::input_identity(input_media)?,
+        provenance::TruthSource::TruthJson,
+        &truth,
+        &predicted,
+        total_ms,
+    );
+    let report = validate_against_timeline_with_provenance(
+        &predicted,
+        &truth,
+        profile,
+        tolerance_ms,
+        total_ms,
+        provenance,
+    );
     write_json_pretty(output_report, &report)
         .with_context(|| format!("cannot write {}", output_report.display()))?;
     Ok(())
@@ -133,5 +194,79 @@ pub fn speech_segment(start_ms: u64, end_ms: u64) -> Segment {
         tags: vec![],
         prompt: None,
         sfx_trigger: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reports_without_provenance_remain_readable() {
+        let legacy = r#"{
+            "profile": "movie",
+            "tolerance_ms": 250,
+            "expected_segments": 1,
+            "predicted_segments": 1,
+            "overlap_ratio": 1.0,
+            "boundary_error_ms": 0.0,
+            "speech_precision": 1.0,
+            "speech_recall": 1.0,
+            "non_voice_precision": 1.0,
+            "non_voice_recall": 1.0,
+            "speech_time_precision": 1.0,
+            "speech_time_recall": 1.0,
+            "non_voice_time_precision": 1.0,
+            "non_voice_time_recall": 1.0,
+            "speech_overlap_ms": 0,
+            "speech_predicted_ms": 0,
+            "speech_expected_ms": 0,
+            "non_voice_overlap_ms": 1000,
+            "non_voice_predicted_ms": 1000,
+            "non_voice_expected_ms": 1000
+        }"#;
+        let report: ValidationReport = serde_json::from_str(legacy).expect("legacy report parses");
+        assert!(report.provenance.is_none());
+    }
+
+    #[test]
+    fn provenance_does_not_change_scores() {
+        let truth = TimelineOutput {
+            file: "movie.wav".to_string(),
+            analysis_sample_rate: 16_000,
+            frame_ms: 20,
+            segments: vec![speech_segment(1000, 3000)],
+        };
+        let predicted = truth.clone();
+        let plain = validate_against_timeline(&predicted, &truth, "movie", 250);
+        let provenance = provenance::ValidationProvenance::build(
+            &movie_radio_types::AnalysisConfig::default(),
+            provenance::CalibrationIdentity::not_used(),
+            provenance::InputIdentity {
+                digest_algorithm: provenance::DIGEST_ALGORITHM.to_string(),
+                digest: "0000000000000000".to_string(),
+                size_bytes: 0,
+            },
+            provenance::TruthSource::TruthJson,
+            &truth,
+            &predicted,
+            None,
+        );
+        let with_prov = validate_against_timeline_with_provenance(
+            &predicted, &truth, "movie", 250, None, provenance,
+        );
+        let a = serde_json::to_value(&plain).expect("plain json");
+        let b = serde_json::to_value(&with_prov).expect("prov json");
+        for key in [
+            "speech_precision",
+            "speech_recall",
+            "non_voice_precision",
+            "non_voice_recall",
+            "overlap_ratio",
+            "boundary_error_ms",
+        ] {
+            assert_eq!(a[key], b[key], "{key} changed with provenance");
+        }
+        assert!(with_prov.provenance.is_some());
     }
 }

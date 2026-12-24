@@ -10,6 +10,7 @@ use movie_radio_learning::adaptive_thresholds;
 use movie_radio_learning::database;
 use movie_radio_pipeline::pipeline::{extract_timeline, prompts};
 use movie_radio_types::{Segment, SegmentKind};
+use movie_radio_validation::provenance::{self, TruthSource};
 use movie_radio_verification::verification::{
     verify_timeline, VerificationReport, VerificationStatus,
 };
@@ -34,6 +35,7 @@ pub fn handle_validate(
     parallel_features: Option<bool>,
     output: PathBuf,
 ) -> Result<()> {
+    let calibration = super::load_validation_calibration(calibration_profile.as_deref())?;
     let cfg = load_analysis_config(
         config_path,
         threshold,
@@ -61,13 +63,15 @@ pub fn handle_validate(
     match (truth_json, subtitles, dataset_manifest) {
         (Some(truth_json), None, None) => {
             let tolerance_ms = util::tolerance_for_profile(&profile);
-            movie_radio_validation::validate_file(
+            movie_radio_validation::validate_file_with_provenance(
                 &input_media,
                 &truth_json,
                 &output,
                 &cfg,
                 tolerance_ms,
                 &profile,
+                total_ms,
+                calibration,
             )?;
         }
         (None, Some(subtitles), None) => {
@@ -83,12 +87,22 @@ pub fn handle_validate(
                 cfg.frame_ms,
             );
             let predicted = extract_timeline(&input_media, &cfg)?;
-            let report = movie_radio_validation::validate_against_timeline_with_total(
+            let provenance = provenance::ValidationProvenance::build(
+                &cfg,
+                calibration,
+                provenance::input_identity(&input_media)?,
+                TruthSource::Subtitles,
+                &truth,
+                &predicted,
+                Some(total),
+            );
+            let report = movie_radio_validation::validate_against_timeline_with_provenance(
                 &predicted,
                 &truth,
                 &profile,
                 util::tolerance_for_profile(&profile),
                 Some(total),
+                provenance,
             );
             write_json_pretty(&output, &report)?;
         }
@@ -103,12 +117,22 @@ pub fn handle_validate(
                 cfg.frame_ms,
             )?;
             let predicted = extract_timeline(&input_media, &cfg)?;
-            let report = movie_radio_validation::validate_against_timeline_with_total(
+            let provenance = provenance::ValidationProvenance::build(
+                &cfg,
+                calibration,
+                provenance::input_identity(&input_media)?,
+                TruthSource::DatasetManifest,
+                &truth,
+                &predicted,
+                Some(total),
+            );
+            let report = movie_radio_validation::validate_against_timeline_with_provenance(
                 &predicted,
                 &truth,
                 &profile,
                 util::tolerance_for_profile(&profile),
                 Some(total),
+                provenance,
             );
             write_json_pretty(&output, &report)?;
         }

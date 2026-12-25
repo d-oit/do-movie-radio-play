@@ -309,42 +309,6 @@ pub struct KokoroConfig {
     pub device: String,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn kokoro_endpoint_activates_and_prioritizes_the_sidecar() {
-        let mut config = VoiceSynthesisConfig::default();
-
-        VoiceSynthesisConfig::configure_kokoro_sidecar(&mut config, Some("http://127.0.0.1:8881"));
-
-        assert_eq!(config.provider, "kokoro");
-        assert_eq!(config.fallback_chain.first(), Some(&"kokoro".to_string()));
-        assert_eq!(
-            config
-                .providers
-                .kokoro
-                .as_ref()
-                .map(|provider| (&provider.model_path, provider.device.as_str())),
-            Some((
-                &PathBuf::from(LEGACY_KOKORO_MODEL_PATH),
-                LEGACY_KOKORO_DEVICE
-            ))
-        );
-    }
-
-    #[test]
-    fn empty_kokoro_endpoint_does_not_activate_the_sidecar() {
-        let mut config = VoiceSynthesisConfig::default();
-
-        VoiceSynthesisConfig::configure_kokoro_sidecar(&mut config, Some("  "));
-
-        assert!(config.providers.kokoro.is_none());
-        assert_eq!(config.fallback_chain.first(), Some(&"modal".to_string()));
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Qwen3Config {
     pub model_path: PathBuf,
@@ -388,4 +352,40 @@ pub struct OpenAiConfig {
 
 pub fn default_openai_base_url() -> String {
     "https://api.openai.com/v1".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kokoro_endpoint_activates_and_prioritizes_the_sidecar() {
+        let mut config = VoiceSynthesisConfig::default();
+
+        VoiceSynthesisConfig::configure_kokoro_sidecar(&mut config, Some("http://127.0.0.1:8881"));
+
+        assert_eq!(config.provider, "kokoro");
+        assert_eq!(config.fallback_chain.first(), Some(&"kokoro".to_string()));
+        assert_eq!(
+            config
+                .providers
+                .kokoro
+                .as_ref()
+                .map(|provider| (&provider.model_path, provider.device.as_str())),
+            Some((
+                &PathBuf::from(LEGACY_KOKORO_MODEL_PATH),
+                LEGACY_KOKORO_DEVICE
+            ))
+        );
+    }
+
+    #[test]
+    fn empty_kokoro_endpoint_does_not_activate_the_sidecar() {
+        let mut config = VoiceSynthesisConfig::default();
+
+        VoiceSynthesisConfig::configure_kokoro_sidecar(&mut config, Some("  "));
+
+        assert!(config.providers.kokoro.is_none());
+        assert_eq!(config.fallback_chain.first(), Some(&"modal".to_string()));
+    }
 }

@@ -148,6 +148,8 @@ jobs:
         run: bash scripts/test-quality-gate-fix.sh
       - name: Test System Dependency Installer
         run: bash scripts/test-install-system-deps.sh
+      - name: Test Release Attestation Verifier
+        run: bash scripts/test-verify-release-attestations.sh
 
   gitleaks:
     name: Secret Scan (Gitleaks)

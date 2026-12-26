@@ -4,9 +4,7 @@
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-resolved_script_dir="$(cd "${script_dir}" && pwd)"
-readonly resolved_script_dir
-readonly verifier="${resolved_script_dir}/verify-release-attestations.sh"
+readonly verifier="${script_dir}/verify-release-attestations.sh"
 readonly repo="d-oit/do-movie-radio-play"
 # Predicate URIs and the payload shape were confirmed with the attest-sbom
 # predicate entrypoint at commit 534423496eab34674190bc45fdacbb8b1198e07f
@@ -245,6 +243,8 @@ run_case 2 "no arguments"
 assert_stderr "no arguments" "Usage:"
 run_case 2 "empty repository argument" ""
 assert_stderr "empty repository argument" "Usage:"
+run_case 2 "whitespace repository argument" "   "
+assert_stderr "whitespace repository argument" "Usage:"
 run_case 2 "too many arguments" "${repo}" extra
 assert_stderr "too many arguments" "Usage:"
 assert_call_count "usage errors must not call gh" 0
@@ -275,18 +275,22 @@ jq --indent 4 'walk(if type == "object" then to_entries | reverse | from_entries
 t_multi="$(subject "decoy" "${wrong_digest}" | jq -c --arg n "${timeline_name}" --arg d "${timeline_digest}" '. + [{name:$n,digest:{sha256:$d}}]')"
 s_multi="$(subject "decoy" "${wrong_digest}" | jq -c --arg n "${schemas_name}" --arg d "${schemas_digest}" '. + [{name:$n,digest:{sha256:$d}}]')"
 t_wrong_only="$(subject "decoy" "${wrong_digest}")"
-t_decoy_subject="$(subject "${timeline_name}" "${timeline_digest}")"
-s_decoy_subject="$(subject "${schemas_name}" "${schemas_digest}")"
+t_subject="$(subject "${timeline_name}" "${timeline_digest}")"
+s_subject="$(subject "${schemas_name}" "${schemas_digest}")"
+# First CycloneDX entries carry the right subject but a different predicate, so
+# only the later matching statement can satisfy the check.
+jq '.components[0].components[0].version = "6.6.6"' \
+  "${fixture_dir}/${sbom_name}" >"${tmp}/stale-sbom.json"
 write_response "${timeline_name}" slsa \
   "$(statement "${slsa_uri}" "${t_wrong_only}")" \
   "$(statement "${slsa_uri}" "${t_multi}")"
 write_response "${timeline_name}" cdx \
-  "$(statement "${cdx_uri}" "${t_decoy_subject}" "${tmp}/reordered-sbom.json")" \
+  "$(statement "${cdx_uri}" "${t_subject}" "${tmp}/stale-sbom.json")" \
   "$(statement "${cdx_uri}" "${t_multi}" "${tmp}/reordered-sbom.json")"
 write_response "${schemas_name}" slsa \
   "$(statement "${slsa_uri}" "${s_multi}")"
 write_response "${schemas_name}" cdx \
-  "$(statement "${cdx_uri}" "${s_decoy_subject}" "${tmp}/reordered-sbom.json")" \
+  "$(statement "${cdx_uri}" "${s_subject}" "${tmp}/stale-sbom.json")" \
   "$(statement "${cdx_uri}" "${s_multi}" "${tmp}/reordered-sbom.json")"
 run_case 0 "reordered SBOM and later matches" "${repo}"
 
@@ -382,6 +386,30 @@ assert_stderr "wrong subject name" \
   "${timeline_name}: provenance verification failed"
 
 # ---------------------------------------------------------------------------
+# Name and digest match only on separate subjects of the same statement
+# ---------------------------------------------------------------------------
+split_subject="$(jq -n -c \
+  --arg n "${timeline_name}" \
+  --arg d "${timeline_digest}" \
+  --arg w "${wrong_digest}" \
+  '[{name:$n,digest:{sha256:$w}},{name:"decoy",digest:{sha256:$d}}]')"
+reset_case
+write_good
+write_response "${timeline_name}" slsa \
+  "$(statement "${slsa_uri}" "${split_subject}")"
+run_case 1 "partial subject match in provenance" "${repo}"
+assert_stderr "partial subject match in provenance" \
+  "${timeline_name}: provenance verification failed"
+
+reset_case
+write_good
+write_response "${timeline_name}" cdx \
+  "$(statement "${cdx_uri}" "${split_subject}" "${work}/${sbom_name}")"
+run_case 1 "partial subject match in CycloneDX" "${repo}"
+assert_stderr "partial subject match in CycloneDX" \
+  "${timeline_name}: CycloneDX verification failed (expected ${sbom_name})"
+
+# ---------------------------------------------------------------------------
 # Matching digest and matching inventory on separate statements
 # ---------------------------------------------------------------------------
 reset_case
@@ -430,7 +458,29 @@ assert_stderr "substituted download rejected by verifier" \
   "${timeline_name}: provenance verification failed"
 
 # ---------------------------------------------------------------------------
-# Unreadable SBOM (skipped when running as root, which can read 000 files)
+# Substituted downloaded SBOM with regenerated SHA256SUMS: checksums still
+# pass, verifier rejects because the attested predicate no longer matches
+# ---------------------------------------------------------------------------
+reset_case
+write_good
+jq '.components[0].components[0].version = "6.6.6"' \
+  "${fixture_dir}/${sbom_name}" >"${work}/${sbom_name}"
+(
+  cd "${work}" &&
+    sha256sum "${timeline_name}" "${schemas_name}" "${sbom_name}" >SHA256SUMS
+)
+set +e
+(cd "${work}" && sha256sum -c SHA256SUMS) >"${out_file}" 2>"${err_file}"
+checksum_status=$?
+set -e
+[[ ${checksum_status} -eq 0 ]] ||
+  fail "regenerated SHA256SUMS should still verify, got ${checksum_status}: $(cat "${err_file}")"
+run_case 1 "substituted SBOM rejected by verifier" "${repo}"
+assert_stderr "substituted SBOM rejected by verifier" \
+  "${timeline_name}: CycloneDX verification failed (expected ${sbom_name})"
+
+# ---------------------------------------------------------------------------
+# Unreadable inputs (skipped when running as root, which can read 000 files)
 # ---------------------------------------------------------------------------
 reset_case
 write_good
@@ -441,6 +491,27 @@ if [[ ! -r "${work}/${sbom_name}" ]]; then
   assert_call_count "unreadable SBOM must not call gh" 0
 fi
 chmod 644 "${work}/${sbom_name}"
+
+reset_case
+write_good
+chmod 000 "${work}/${timeline_name}"
+if [[ ! -r "${work}/${timeline_name}" ]]; then
+  run_case 1 "unreadable archive" "${repo}"
+  assert_stderr "unreadable archive" "${timeline_name}"
+  assert_call_count "unreadable archive must not call gh" 0
+fi
+chmod 644 "${work}/${timeline_name}"
+
+# ---------------------------------------------------------------------------
+# Non-regular entry matching a published pattern
+# ---------------------------------------------------------------------------
+reset_case
+write_good
+rm "${work}/${sbom_name}"
+mkdir "${work}/${sbom_name}"
+run_case 1 "non-regular SBOM entry" "${repo}"
+assert_stderr "non-regular SBOM entry" "${sbom_name}"
+assert_call_count "non-regular SBOM entry must not call gh" 0
 
 # ---------------------------------------------------------------------------
 # Malformed responses
@@ -489,6 +560,12 @@ write_good
 cp "${work}/${timeline_name}" "${work}/movie-radio-timeline-v9.9.9-x86_64-unknown-linux-gnu.tar.gz"
 run_case 1 "ambiguous timeline archives" "${repo}"
 assert_stderr "ambiguous timeline archives" "movie-radio-timeline-*.tar.gz"
+
+reset_case
+write_good
+cp "${work}/${schemas_name}" "${work}/schemas-v9.9.9.tar.gz"
+run_case 1 "ambiguous schemas archives" "${repo}"
+assert_stderr "ambiguous schemas archives" "schemas-*.tar.gz"
 
 reset_case
 write_good

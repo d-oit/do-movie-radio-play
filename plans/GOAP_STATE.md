@@ -210,3 +210,24 @@ So sampling, prompt construction, response parsing, grounding validation and scr
 - The dev-calibrated Demucs veto policy (`min_peak_db=-18`, `max_cue_gap_s=10`, `edge_trim_ms=0`) was confirmed on the untouched Sprite Fright holdout: 0.39% leak / 66.34 s retained versus binary 0.44% / 54.90 s and no-veto 8.45% / 117.59 s (51.25 s of Demucs bleed remains lost). Medium and high-retention operating points retain 75.11 s (2.83% leak) and 72.87 s (2.92%); all meet the 5% leak floor and beat binary retention.
 - Exposed as an explicit opt-in setting: `radio-play --separation-track <json> --separation-policy calibrated` (env `MRPLAY_SEPARATION_POLICY`); `--separation-track` stays opt-in and the default policy remains `binary`.
 - The Rust policy matches the Python calibration: a span is vetoed only when its peak `frames_db` level is at least -18 dB and it lies within 10 s of a raw cue. Recorded in `plans/research/separation-holdout-confirmation.md` and `analysis/validation/separation-confirmation-sprite-holdout.json`.
+
+## GOAP merge sweep — all open PRs #543–#548 (2026-12-30)
+
+**Goal**: Merge all open GitHub PRs sequentially (543→548), full green + no unresolved comments, GOAP orchestrator + swarm scouts, `do-harness pr` gates/merges with `gh` fallback.
+**Status**: Complete — all 6 merged by 2026-12-31T08:33Z; 0 open PRs
+**Strategy**: Swarm analysis (parallel, read-only) → sequential execution (strict up-to-date: update-branch + CI wait after each merge) → synthesis (open PRs = 0, main CI green).
+
+## Task Graph
+- [x] T1 Swarm: stack/file-overlap scout — no true stack (all base=`main`); only `release.yml` (543/545/547/548) and `Cargo.lock` (544/546) touched; order 543→548, defer 546 if it conflicts after 544
+- [x] T2 Swarm: comments scout — 0 unresolved threads, 0 reviews/CHANGES_REQUESTED, Codacy 0 issues on all 6; comments block none
+- [x] T3 Swarm: do-harness readiness scout — `pr ready` very slow on 0.11/0.13 (upstream #972, closed 2026-12-30, unreleased); legacy `do-harness.toml` rejected + `migrate --write` broken (upstream #971, closed 2026-12-30, unreleased); `pr sweep` additionally ignores `--config` (filed as d-o-hub/do-harness#981)
+- [x] T4 Merge in order (update-branch when BEHIND, wait full green + CLEAN, verify do-harness disposition recorded for PR-Lens comment, `gh pr merge --merge --delete-branch`): 543 merged 2026-12-30T20:19Z, 544 20:48Z, 545 21:10Z, 546 21:26Z (Cargo.lock updated cleanly after tokio), 548 2026-12-31T08:14Z, 547 08:33Z on retry pass (first pass CI wait timed out at 40 min, no failure)
+- [x] T5 Post-merge: `do-harness sync` fast-forwarded main to 693a961; 0 open PRs; main CI green on 2ba5b2e (#548 merge), HEAD 693a961 CI in progress at closeout
+
+## Evidence Log
+- 2026-12-30: 6 open PRs, all Dependabot, all checks SUCCESS (CodeQL NEUTRAL on some), mergeable; 544/546 BEHIND (base pre-#542)
+- 2026-12-30: `do-harness sync` — origin/main up to date at e10fb49; installed CLIs 0.13.0 (PATH) + 0.11.0 (~/.cargo) both predate #971/#972 fixes; latest release v0.13.0 (2026-12-24)
+- Branch protection + ruleset enforce strict up-to-date + required `Codacy Static Code Analysis`; no merge queue, no auto-merge set
+- 2026-12-30: `do-harness pr sweep` digression — with a temporary minimal valid config it produced no output within 90 s (sequential annotation fetches, #972); with the repo legacy config `--config` is ignored and it exits 2 (#981 filed). Merges therefore executed via `gh` in-order loop with `do-harness pr disposition` verification as the comment-resolution gate (markers verified present for every PR before merge; 0 unresolved review threads throughout)
+- 2026-12-31: sweep complete — merged 543, 544, 545, 546, 548, 547 (retry); `gh pr list --state open` = 0; local main synced to 693a961
+- Disk cleanup (same session): `cargo clean` this repo (2.6 GiB), do-context-shield target (11.3 GiB), rust-2026-template target (3.0 GiB), uv prune + orphaned go-build cache removed (~19 GiB total)

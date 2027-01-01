@@ -1,0 +1,249 @@
+//! Process-level tests for [`super::streaming`] (#550).
+//!
+//! A fake decoder stands in for ffmpeg so the pipe behaviour can be driven
+//! deterministically: floods of diagnostics, failures partway through, and a
+//! decoder that ignores cancellation.
+#![cfg(unix)]
+
+use super::streaming;
+use std::ffi::OsStr;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
+const RATE: u32 = 16_000;
+const CHUNK_SEC: u64 = 1;
+/// 1 s of 16 kHz mono `s16le`.
+const CHUNK_BYTES: usize = 32_000;
+/// A decoder blocked on a pipe never finishes, so every run is bounded here
+/// instead of hanging CI until the job timeout.
+const WATCHDOG: Duration = Duration::from_secs(30);
+
+fn fake_decoder(dir: &Path, body: &str) -> PathBuf {
+    let path = dir.join("fake-ffmpeg");
+    fs::write(&path, body).unwrap();
+    let mut perms = fs::metadata(&path).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&path, perms).unwrap();
+    path
+}
+
+fn empty_media(dir: &Path) -> PathBuf {
+    let media = dir.join("media.mkv");
+    fs::write(&media, b"").unwrap();
+    media
+}
+
+fn run_with_watchdog<T, F>(what: &str, work: F) -> T
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = tx.send(work());
+    });
+    match rx.recv_timeout(WATCHDOG) {
+        Ok(value) => value,
+        Err(_) => {
+            panic!("{what} did not finish within {WATCHDOG:?}: decoder blocked on a full pipe")
+        }
+    }
+}
+
+fn process_alive(pid: u32) -> bool {
+    Path::new("/proc/self").exists() && Path::new(&format!("/proc/{pid}")).exists()
+}
+
+/// 1 MiB of diagnostics before the first PCM byte and again between chunks.
+/// The head flood is what deadlocks a parent that only reads stderr after
+/// `wait()`, because the child blocks once the pipe buffer is full.
+const FLOODED_DECODER: &str = r#"#!/bin/sh
+dd if=/dev/zero bs=1024 count=1024 2>/dev/null | tr '\000' 'e' 1>&2
+dd if=/dev/zero bs=32000 count=1 2>/dev/null | tr '\000' '\020'
+dd if=/dev/zero bs=1024 count=1024 2>/dev/null | tr '\000' 'f' 1>&2
+dd if=/dev/zero bs=32000 count=1 2>/dev/null | tr '\000' '\040'
+exit 0
+"#;
+
+#[test]
+fn decodes_while_decoder_floods_stderr_before_and_between_chunks() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = fake_decoder(dir.path(), FLOODED_DECODER);
+    let media = empty_media(dir.path());
+
+    let (result, chunks) = run_with_watchdog("flooded decode", move || {
+        let mut chunks: Vec<(usize, Vec<f32>)> = Vec::new();
+        let result = streaming::stream_ffmpeg_chunks_with_program(
+            script.as_os_str(),
+            &media,
+            RATE,
+            CHUNK_SEC,
+            |samples, idx| {
+                chunks.push((idx, samples.to_vec()));
+                Ok(())
+            },
+        );
+        (result.map_err(|err| err.to_string()), chunks)
+    });
+
+    result.expect("decode must succeed while diagnostics are drained");
+    assert_eq!(chunks.len(), 2, "expected two 1 s chunks");
+    assert_eq!(chunks[0].0, 0);
+    assert_eq!(chunks[1].0, 1);
+
+    // 0x10 0x10 -> 4112, 0x20 0x20 -> 8224: distinct constants prove the
+    // samples kept their order and their chunk indices despite the floods.
+    for (expected_raw, (_, samples)) in [(0x1010u16, &chunks[0]), (0x2020, &chunks[1])] {
+        assert_eq!(samples.len(), CHUNK_BYTES / 2);
+        let expected = expected_raw as f32 / i16::MAX as f32;
+        for (idx, &sample) in samples.iter().enumerate() {
+            assert!(
+                (sample - expected).abs() < 1e-6,
+                "chunk sample {idx} was {sample}, expected {expected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn failure_keeps_bounded_excerpt_of_flooded_diagnostics() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = fake_decoder(
+        dir.path(),
+        r#"#!/bin/sh
+printf '%s\n' "Stream map '0:a:1' matches no streams" 1>&2
+dd if=/dev/zero bs=1024 count=1024 2>/dev/null | tr '\000' 'x' 1>&2
+printf '%s\n' 'fatal: decoder exploded' 1>&2
+dd if=/dev/zero bs=32000 count=1 2>/dev/null
+exit 3
+"#,
+    );
+    let media = empty_media(dir.path());
+
+    let message = run_with_watchdog("failing decode", move || {
+        streaming::stream_ffmpeg_chunks_with_program(
+            script.as_os_str(),
+            &media,
+            RATE,
+            CHUNK_SEC,
+            |_, _| Ok(()),
+        )
+        .expect_err("a nonzero exit must fail the decode")
+        .to_string()
+    });
+
+    assert!(message.contains("decode failure"), "got: {message}");
+    // The early diagnostics keep the existing stream-selection match working.
+    assert!(
+        message.contains("Stream map '0:a:1' matches no streams"),
+        "head excerpt lost: {message}"
+    );
+    // The last line is what explains a mid-stream failure.
+    assert!(
+        message.contains("fatal: decoder exploded"),
+        "tail excerpt lost: {message}"
+    );
+    assert!(message.contains("bytes elided"), "got: {message}");
+    assert!(
+        message.len() < 16 * 1024,
+        "diagnostics must stay bounded, got {} bytes",
+        message.len()
+    );
+}
+
+#[test]
+fn callback_error_is_preserved_and_decoder_is_reaped() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid_path = dir.path().join("decoder.pid");
+    let script = fake_decoder(
+        dir.path(),
+        &format!(
+            r#"#!/bin/sh
+printf '%s' "$$" > '{}'
+dd if=/dev/zero bs={CHUNK_BYTES} count=1 2>/dev/null
+while :; do
+  dd if=/dev/zero bs=8000 count=1 2>/dev/null
+  sleep 0.05
+done
+"#,
+            pid_path.display()
+        ),
+    );
+    let media = empty_media(dir.path());
+
+    let (error, calls) = run_with_watchdog("cancelled decode", move || {
+        let mut calls = 0;
+        let error = streaming::stream_ffmpeg_chunks_with_program(
+            script.as_os_str(),
+            &media,
+            RATE,
+            CHUNK_SEC,
+            |_, _| {
+                calls += 1;
+                anyhow::bail!("callback rejected chunk {}", calls - 1)
+            },
+        )
+        .expect_err("the callback error must abort the decode")
+        .to_string();
+        (error, calls)
+    });
+
+    assert_eq!(calls, 1, "the decode must stop at the rejected chunk");
+    assert!(
+        error.contains("callback rejected chunk 0"),
+        "the callback error must be preserved, got: {error}"
+    );
+
+    let pid: u32 = fs::read_to_string(&pid_path)
+        .expect("the fake decoder should record its pid")
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(
+        !process_alive(pid),
+        "decoder {pid} still running after the callback error"
+    );
+}
+
+#[test]
+fn empty_decoder_output_still_reports_empty_audio() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = fake_decoder(dir.path(), "#!/bin/sh\nexit 0\n");
+    let media = empty_media(dir.path());
+
+    let message = run_with_watchdog("empty decode", move || {
+        streaming::stream_ffmpeg_chunks_with_program(
+            script.as_os_str(),
+            &media,
+            RATE,
+            CHUNK_SEC,
+            |_, _| Ok(()),
+        )
+        .expect_err("no PCM must report empty audio")
+        .to_string()
+    });
+
+    assert!(
+        message.contains("no decodable audio stream found"),
+        "got: {message}"
+    );
+}
+
+#[test]
+fn zero_chunk_duration_fails_before_spawning() {
+    let error = streaming::stream_ffmpeg_chunks_with_program(
+        OsStr::new("decoder-that-does-not-exist"),
+        Path::new("media.mkv"),
+        RATE,
+        0,
+        |_, _| Ok(()),
+    )
+    .expect_err("a zero chunk duration must be rejected")
+    .to_string();
+
+    assert!(error.contains("Chunk duration must be > 0"), "got: {error}");
+}

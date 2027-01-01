@@ -58,6 +58,52 @@ fn process_alive(pid: u32) -> bool {
     Path::new("/proc/self").exists() && Path::new(&format!("/proc/{pid}")).exists()
 }
 
+/// `ETXTBSY`: a script written moments ago can be exec'd while another thread
+/// of this test binary is between `fork` and `exec` holding its write
+/// descriptor, which makes the kernel refuse the exec.
+const EXECUTABLE_FILE_BUSY: i32 = 26;
+
+fn is_executable_file_busy(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::raw_os_error)
+            == Some(EXECUTABLE_FILE_BUSY)
+    })
+}
+
+/// Runs the decoder, retrying only the spawn-side `ETXTBSY` race. A retry is
+/// safe because that failure happens before any chunk reaches `callback`.
+fn stream_with_retry<F>(program: &Path, media: &Path, callback: &mut F) -> anyhow::Result<()>
+where
+    F: FnMut(&[f32], usize) -> anyhow::Result<()>,
+{
+    const ATTEMPTS: usize = 20;
+    let mut attempt = 0;
+    loop {
+        let result = streaming::stream_ffmpeg_chunks_with_program(
+            program.as_os_str(),
+            media,
+            RATE,
+            CHUNK_SEC,
+            &mut *callback,
+        );
+        match result {
+            Err(err) if attempt < ATTEMPTS && is_executable_file_busy(&err) => {
+                attempt += 1;
+                thread::sleep(Duration::from_millis(10 * attempt as u64));
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Renders the whole `anyhow` chain, so a failure names the OS error instead
+/// of only the outermost context.
+fn chain(err: anyhow::Error) -> String {
+    format!("{err:#}")
+}
+
 /// 1 MiB of diagnostics before the first PCM byte and again between chunks.
 /// The head flood is what deadlocks a parent that only reads stderr after
 /// `wait()`, because the child blocks once the pipe buffer is full.
@@ -77,17 +123,11 @@ fn decodes_while_decoder_floods_stderr_before_and_between_chunks() {
 
     let (result, chunks) = run_with_watchdog("flooded decode", move || {
         let mut chunks: Vec<(usize, Vec<f32>)> = Vec::new();
-        let result = streaming::stream_ffmpeg_chunks_with_program(
-            script.as_os_str(),
-            &media,
-            RATE,
-            CHUNK_SEC,
-            |samples, idx| {
-                chunks.push((idx, samples.to_vec()));
-                Ok(())
-            },
-        );
-        (result.map_err(|err| err.to_string()), chunks)
+        let result = stream_with_retry(&script, &media, &mut |samples, idx| {
+            chunks.push((idx, samples.to_vec()));
+            Ok(())
+        });
+        (result.map_err(chain), chunks)
     });
 
     result.expect("decode must succeed while diagnostics are drained");
@@ -125,15 +165,9 @@ exit 3
     let media = empty_media(dir.path());
 
     let message = run_with_watchdog("failing decode", move || {
-        streaming::stream_ffmpeg_chunks_with_program(
-            script.as_os_str(),
-            &media,
-            RATE,
-            CHUNK_SEC,
-            |_, _| Ok(()),
-        )
-        .expect_err("a nonzero exit must fail the decode")
-        .to_string()
+        stream_with_retry(&script, &media, &mut |_, _| Ok(()))
+            .map_err(chain)
+            .expect_err("a nonzero exit must fail the decode")
     });
 
     assert!(message.contains("decode failure"), "got: {message}");
@@ -177,18 +211,12 @@ done
 
     let (error, calls) = run_with_watchdog("cancelled decode", move || {
         let mut calls = 0;
-        let error = streaming::stream_ffmpeg_chunks_with_program(
-            script.as_os_str(),
-            &media,
-            RATE,
-            CHUNK_SEC,
-            |_, _| {
-                calls += 1;
-                anyhow::bail!("callback rejected chunk {}", calls - 1)
-            },
-        )
-        .expect_err("the callback error must abort the decode")
-        .to_string();
+        let error = stream_with_retry(&script, &media, &mut |_, _| {
+            calls += 1;
+            anyhow::bail!("callback rejected chunk {}", calls - 1)
+        })
+        .map_err(chain)
+        .expect_err("the callback error must abort the decode");
         (error, calls)
     });
 
@@ -216,20 +244,31 @@ fn empty_decoder_output_still_reports_empty_audio() {
     let media = empty_media(dir.path());
 
     let message = run_with_watchdog("empty decode", move || {
-        streaming::stream_ffmpeg_chunks_with_program(
-            script.as_os_str(),
-            &media,
-            RATE,
-            CHUNK_SEC,
-            |_, _| Ok(()),
-        )
-        .expect_err("no PCM must report empty audio")
-        .to_string()
+        stream_with_retry(&script, &media, &mut |_, _| Ok(()))
+            .map_err(chain)
+            .expect_err("no PCM must report empty audio")
     });
 
     assert!(
         message.contains("no decodable audio stream found"),
         "got: {message}"
+    );
+}
+
+#[test]
+fn exec_busy_detection_matches_only_text_file_busy() {
+    let busy = anyhow::Error::new(std::io::Error::from_raw_os_error(EXECUTABLE_FILE_BUSY))
+        .context("failed to spawn ffmpeg for streaming");
+    assert!(
+        is_executable_file_busy(&busy),
+        "retry must trigger on the exec race"
+    );
+
+    let missing = anyhow::Error::new(std::io::Error::from_raw_os_error(2))
+        .context("failed to spawn ffmpeg for streaming");
+    assert!(
+        !is_executable_file_busy(&missing),
+        "a missing decoder must fail instead of retrying"
     );
 }
 
@@ -242,8 +281,8 @@ fn zero_chunk_duration_fails_before_spawning() {
         0,
         |_, _| Ok(()),
     )
-    .expect_err("a zero chunk duration must be rejected")
-    .to_string();
+    .map_err(chain)
+    .expect_err("a zero chunk duration must be rejected");
 
     assert!(error.contains("Chunk duration must be > 0"), "got: {error}");
 }

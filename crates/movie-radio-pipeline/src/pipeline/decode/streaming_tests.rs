@@ -10,6 +10,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -54,8 +55,28 @@ where
     }
 }
 
+/// True while `pid` still exists.
+///
+/// `/proc` answers this directly on Linux. Elsewhere it falls back to
+/// `kill -0`, which performs the existence and permission checks without
+/// sending a signal, so the reap assertion cannot pass vacuously on macOS or
+/// BSD. `libc` is not an option here: the workspace forbids `unsafe_code`.
 fn process_alive(pid: u32) -> bool {
-    Path::new("/proc/self").exists() && Path::new(&format!("/proc/{pid}")).exists()
+    if Path::new("/proc/self").exists() {
+        return Path::new(&format!("/proc/{pid}")).exists();
+    }
+    process_alive_via_kill(pid)
+}
+
+/// `kill -0` performs the existence check without sending a signal.
+fn process_alive_via_kill(pid: u32) -> bool {
+    Command::new("kill")
+        .arg("-0")
+        .arg(pid.to_string())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 /// `ETXTBSY`: a script written moments ago can be exec'd while another thread
@@ -253,6 +274,25 @@ fn empty_decoder_output_still_reports_empty_audio() {
         message.contains("no decodable audio stream found"),
         "got: {message}"
     );
+}
+
+#[test]
+fn process_alive_distinguishes_running_from_reaped_on_every_probe() {
+    // Both probes: `/proc` where it exists, and the `kill -0` fallback that
+    // macOS and BSD rely on, so neither can answer "gone" for a live pid and
+    // leave the reap assertion vacuous.
+    assert_liveness_probe("/proc", process_alive);
+    assert_liveness_probe("kill -0", process_alive_via_kill);
+}
+
+fn assert_liveness_probe(label: &str, probe: fn(u32) -> bool) {
+    let mut child = Command::new("true")
+        .spawn()
+        .expect("spawn a short-lived child");
+    let pid = child.id();
+    assert!(probe(pid), "{label} must report a running child as alive");
+    child.wait().expect("reap the child");
+    assert!(!probe(pid), "{label} must report a reaped child as gone");
 }
 
 #[test]

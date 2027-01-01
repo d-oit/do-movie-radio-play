@@ -1,5 +1,7 @@
 pub mod ffmpeg;
 pub mod streaming;
+#[cfg(test)]
+mod streaming_tests;
 pub mod symphonia;
 #[cfg(test)]
 mod tests;

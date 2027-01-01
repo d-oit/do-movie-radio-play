@@ -231,3 +231,17 @@ So sampling, prompt construction, response parsing, grounding validation and scr
 - 2026-12-30: `do-harness pr sweep` digression — with a temporary minimal valid config it produced no output within 90 s (sequential annotation fetches, #972); with the repo legacy config `--config` is ignored and it exits 2 (#981 filed). Merges therefore executed via `gh` in-order loop with `do-harness pr disposition` verification as the comment-resolution gate (markers verified present for every PR before merge; 0 unresolved review threads throughout)
 - 2026-12-31: sweep complete — merged 543, 544, 545, 546, 548, 547 (retry); `gh pr list --state open` = 0; local main synced to 693a961
 - Disk cleanup (same session): `cargo clean` this repo (2.6 GiB), do-context-shield target (11.3 GiB), rust-2026-template target (3.0 GiB), uv prune + orphaned go-build cache removed (~19 GiB total)
+
+## Decode diagnostics drain — #550 (2027-01-01)
+
+**Goal**: Stop the streaming decoder deadlocking on a full stderr pipe and reap it on read/callback failure.
+**Status**: Complete — `crates/movie-radio-pipeline/src/pipeline/decode/streaming.rs`
+**Issue**: #550
+
+- Root cause: stderr was piped but only read after `child.wait()`. A decoder writing more diagnostics than the pipe buffer holds blocked on `write` while the parent blocked on a PCM `read`, so neither side advanced. Reads and callback failures returned before `wait`, leaving the decoder running (and, through `OriginalAudio`, a half-written spool).
+- Fix: stderr is drained on its own thread from before the first PCM read into a bounded excerpt — 4 KiB from the start (stream-selection errors, which the existing `Stream map` / `could not find` match needs) plus 4 KiB from the end (mid-stream failures) plus the elided byte count. Read and callback failures kill and `wait` the child before returning, and preserve the original callback error. The reader is joined only after `wait`: the pipe reaches EOF when the child's write end closes.
+- Unchanged: chunk sizing, sample order, chunk indices, `EmptyAudio` handling; stderr output alone is still not a failure signal on a zero exit.
+- Evidence: a fake decoder floods 1 MiB of stderr before any PCM and again between chunks. With the drain removed both flood tests block until the 30 s watchdog ("decoder blocked on a full pipe"); with the fix both pass and the samples keep their distinct per-chunk values. The failing-decoder test keeps the head and tail markers (`Stream map '0:a:1' matches no streams`, `fatal: decoder exploded`) under 16 KiB, and the callback-error test shows exactly one callback plus `/proc/<pid>` gone after the call returns.
+- Scope: `decode/ffmpeg.rs` and every other spawn site use `Command::output()`, which drains both pipes internally, so they were never affected; only the streaming path needed this.
+- Tests: `crates/movie-radio-pipeline/src/pipeline/decode/streaming_tests.rs` (`#![cfg(unix)]`, shell-script decoder), pipeline suite 92 passed.
+- Local quality gate caveat (pre-existing): `cargo build/clippy/test --workspace` cannot complete in this environment because `ort-sys` (via `silero-vad`) build-depends on `ureq` → `native-tls` → `openssl-sys`, and both `pkg-config` and the openssl headers are missing locally. CI owns those steps.

@@ -205,6 +205,7 @@ pub fn handle_verify_timeline(
         use_fingerprints,
         fingerprint_threshold,
         learning_db.clone(),
+        None,
     )?;
 
     tracing::info!(

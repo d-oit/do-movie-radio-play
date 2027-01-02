@@ -18,6 +18,9 @@ pub const DEFAULT_DERIVED_CUE_EVIDENCE_FLOOR: f32 = 0.1;
 pub struct PipelineContext {
     pub movie_path: PathBuf,
     pub output_path: PathBuf,
+    /// Explicit zero-based source audio ordinal (`0:a:N`); `None` keeps
+    /// automatic FFmpeg stream selection.
+    pub audio_track: Option<usize>,
     pub subtitles_path: Option<PathBuf>,
     pub config: AnalysisConfig,
     pub timeline: Option<TimelineOutput>,
@@ -97,6 +100,7 @@ impl PipelineContext {
         Self {
             movie_path,
             output_path,
+            audio_track: None,
             subtitles_path: None,
             sample_rate: config.sample_rate_hz,
             config,

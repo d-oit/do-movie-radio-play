@@ -11,6 +11,7 @@ use movie_radio_pipeline::pipeline::tags::TagRules;
 
 mod cues;
 mod cues_cache;
+mod cue_tuning;
 pub mod extract;
 pub mod learning;
 pub mod mastering;

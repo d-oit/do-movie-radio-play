@@ -15,11 +15,21 @@ pub struct OriginalAudio {
 impl OriginalAudio {
     /// Decodes `media` to a spool file chunk by chunk.
     pub fn decode(media: &Path, sample_rate: u32) -> Result<Self> {
+        Self::decode_with_track(media, sample_rate, None)
+    }
+
+    /// Decodes `media` with an explicit zero-based audio ordinal.
+    pub fn decode_with_track(
+        media: &Path,
+        sample_rate: u32,
+        audio_track: Option<usize>,
+    ) -> Result<Self> {
         let file = tempfile::NamedTempFile::new().context("create decoded audio file")?;
-        movie_radio_pipeline::pipeline::decode::decode_audio_to_raw_f32(
+        movie_radio_pipeline::pipeline::decode::decode_audio_to_raw_f32_tracked(
             media,
             sample_rate,
             file.path(),
+            audio_track,
         )?;
         Self::from_file(file)
     }

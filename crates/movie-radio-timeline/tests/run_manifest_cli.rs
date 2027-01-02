@@ -66,6 +66,7 @@ fn synthetic_run(dir: &Path) {
         run_id: "cli-run".to_string(),
         created_unix_ms: 1,
         input,
+        input_verification: "metadata".to_string(),
         config_hash: "abc".to_string(),
         vad_engine: "energy".to_string(),
         vad_model: String::new(),

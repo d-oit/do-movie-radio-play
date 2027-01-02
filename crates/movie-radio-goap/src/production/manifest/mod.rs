@@ -30,6 +30,10 @@ pub const SFX_ASSETS_FILE: &str = "sfx-assets.json";
 pub const TOOL_NAME: &str = "movie-radio-timeline";
 pub const TOOL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+fn default_input_verification() -> String {
+    crate::production::INPUT_VERIFICATION_METADATA.to_string()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunStatus {
@@ -179,6 +183,9 @@ pub struct RunManifest {
     pub run_id: String,
     pub status: RunStatus,
     pub input: crate::production::checkpoint::InputIdentity,
+    /// How input identity was selected for this run (`metadata` or `content`).
+    #[serde(default = "default_input_verification")]
+    pub input_verification: String,
     pub input_fingerprint: String,
     pub config_hash: String,
     pub stage_graph: Vec<StageGraphNode>,

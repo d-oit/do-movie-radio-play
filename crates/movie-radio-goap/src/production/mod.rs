@@ -12,18 +12,22 @@ use crate::{Action, PipelineContext, WorldState};
 
 pub mod artifacts;
 pub mod checkpoint;
+mod input_identity;
 pub mod manifest;
 
 pub use crate::orchestrator::StageObserver;
 pub use artifacts::{persist_stage_artifacts, restore_stage_artifacts};
 pub use checkpoint::{
-    file_digest, fingerprint, identify_input, ArtifactIntegrity, Checkpoint, InputIdentity,
-    StageRecord,
+    file_digest, fingerprint, identify_input, identify_input_verified, ArtifactIntegrity,
+    Checkpoint, InputIdentity, StageRecord,
 };
 pub use manifest::{
     build_manifest, write_credits, write_manifest_and_report, write_run_metadata, RunManifest,
     RunMetadata, SFX_ASSETS_FILE,
 };
+
+pub const INPUT_VERIFICATION_METADATA: &str = "metadata";
+pub const INPUT_VERIFICATION_CONTENT: &str = "content";
 
 /// Fingerprint classes a stage can depend on. A checkpointed stage is only
 /// reusable while every class it reads still hashes the same, so a changed

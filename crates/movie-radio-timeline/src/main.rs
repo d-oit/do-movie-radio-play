@@ -284,6 +284,7 @@ fn dispatch_command(cmd: Commands) -> Result<()> {
             mastering_profile,
             derived_cue_pad_ms,
             derived_cue_evidence_floor,
+            verify_input_content,
         } => {
             let cfg = crate::app_config_loader::load_app_config(config)?;
             handlers::handle_produce(
@@ -302,6 +303,7 @@ fn dispatch_command(cmd: Commands) -> Result<()> {
                     mastering_profile,
                     derived_cue_pad_ms,
                     derived_cue_evidence_floor,
+                    verify_input_content,
                 },
                 &cfg,
             )

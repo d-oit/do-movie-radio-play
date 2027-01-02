@@ -10,6 +10,7 @@ use movie_radio_learning::profiles::CalibrationProfile;
 use movie_radio_pipeline::pipeline::tags::TagRules;
 
 mod cues;
+mod cues_cache;
 pub mod extract;
 pub mod learning;
 pub mod mastering;

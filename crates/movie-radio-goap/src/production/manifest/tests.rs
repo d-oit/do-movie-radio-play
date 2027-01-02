@@ -124,6 +124,7 @@ fn complete_run(dir: &Path) -> RunMetadata {
         run_id: "run-416".to_string(),
         created_unix_ms: 1,
         input,
+        input_verification: "metadata".to_string(),
         config_hash: "c0ffee".to_string(),
         vad_engine: "spectral".to_string(),
         vad_model: String::new(),

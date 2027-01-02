@@ -14,12 +14,13 @@ use tracing::{info, warn};
 
 use movie_radio_goap::production::InputIdentity;
 
+use super::cues_cache::{cache_check, write_cache_meta, CacheCheck};
+
 const TRANSCRIBE_SCRIPT: &str = "scripts/transcribe_cues.py";
 const ENV_PYTHON: &str = "MRPLAY_PYTHON";
 const ENV_PAD_MS: &str = "MRPLAY_DERIVED_CUE_PAD_MS";
 const ENV_EVIDENCE_FLOOR: &str = "MRPLAY_DERIVED_CUE_EVIDENCE_FLOOR";
 const MAX_DERIVED_CUE_PAD_MS: u64 = 4_000;
-const CUE_CACHE_SCHEMA_VERSION: u32 = 1;
 
 /// Where the dialogue cues for a run came from, so fingerprints can tell an
 /// authored subtitle edit apart from a re-derived speech-to-text cache.
@@ -50,27 +51,6 @@ impl CueOrigin {
 pub(crate) struct ResolvedCues {
     pub cues: Option<Cues>,
     pub origin: CueOrigin,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-struct CueCacheMeta {
-    schema_version: u32,
-    origin: String,
-    media: InputIdentity,
-    #[serde(default)]
-    media_modified_unix_ns: u64,
-    language: Option<String>,
-    evidence_floor_bits: u32,
-}
-
-fn media_modified_unix_ns(path: &Path) -> u64 {
-    std::fs::metadata(path)
-        .ok()
-        .and_then(|meta| meta.modified().ok())
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |duration| {
-            duration.as_nanos().min(u64::MAX as u128) as u64
-        })
 }
 
 /// Derived-cue tuning: pad applied around each speech-to-text cue when clipping
@@ -202,95 +182,6 @@ pub(crate) struct Cues {
     pub derived: bool,
 }
 
-fn cache_meta_path(path: &Path) -> PathBuf {
-    let mut name = path.as_os_str().to_os_string();
-    name.push(".origin.json");
-    PathBuf::from(name)
-}
-
-fn write_cache_meta(
-    path: &Path,
-    origin: &str,
-    movie: &Path,
-    language: Option<&str>,
-    evidence_floor: f32,
-) {
-    let media = match InputIdentity::capture(movie) {
-        Ok(media) => media,
-        Err(error) => {
-            warn!(error = %error, cache = %path.display(), "cannot bind dialogue cue cache to media");
-            return;
-        }
-    };
-    let meta = CueCacheMeta {
-        schema_version: CUE_CACHE_SCHEMA_VERSION,
-        origin: origin.to_string(),
-        media,
-        media_modified_unix_ns: media_modified_unix_ns(movie),
-        language: normalized_language(language),
-        evidence_floor_bits: evidence_floor.to_bits(),
-    };
-    let meta_path = cache_meta_path(path);
-    let bytes = match serde_json::to_vec_pretty(&meta) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            warn!(error = %error, cache = %path.display(), "cannot encode dialogue cue cache metadata");
-            return;
-        }
-    };
-    if let Err(error) = std::fs::write(&meta_path, bytes) {
-        warn!(error = %error, cache = %path.display(), "cannot write dialogue cue cache metadata");
-    }
-}
-
-fn cache_meta_matches(
-    path: &Path,
-    origin: &str,
-    movie: &Path,
-    language: Option<&str>,
-    evidence_floor: f32,
-) -> bool {
-    if !has_cues(path) {
-        return false;
-    }
-    let meta_path = cache_meta_path(path);
-    let bytes = match std::fs::read(&meta_path) {
-        Ok(bytes) => bytes,
-        Err(_) => {
-            warn!(
-                cache = %path.display(),
-                "ignoring dialogue cue cache with unknown origin (missing metadata)"
-            );
-            return false;
-        }
-    };
-    let meta: CueCacheMeta = match serde_json::from_slice(&bytes) {
-        Ok(meta) => meta,
-        Err(_) => {
-            warn!(
-                cache = %path.display(),
-                "ignoring dialogue cue cache with unreadable origin metadata"
-            );
-            return false;
-        }
-    };
-    let Ok(media) = InputIdentity::capture(movie) else {
-        return false;
-    };
-    if meta.schema_version != CUE_CACHE_SCHEMA_VERSION
-        || meta.origin != origin
-        || meta.media != media
-        || meta.media_modified_unix_ns != media_modified_unix_ns(movie)
-    {
-        return false;
-    }
-    if origin == "stt" {
-        return meta.language == normalized_language(language)
-            && meta.evidence_floor_bits == evidence_floor.to_bits();
-    }
-    true
-}
-
 fn exact(path: PathBuf) -> Option<Cues> {
     Some(Cues {
         path,
@@ -305,6 +196,27 @@ fn exact(path: PathBuf) -> Option<Cues> {
 /// extraction settings still match; legacy caches without metadata are ignored.
 pub(crate) fn resolve_cues_detailed(
     movie: &Path,
+    explicit: Option<PathBuf>,
+    language: Option<&str>,
+    cache: &Path,
+    auto: bool,
+    evidence_floor: f32,
+) -> ResolvedCues {
+    let media = InputIdentity::capture(movie).ok();
+    resolve_cues_with_media(
+        movie,
+        media.as_ref(),
+        explicit,
+        language,
+        cache,
+        auto,
+        evidence_floor,
+    )
+}
+
+pub(crate) fn resolve_cues_with_media(
+    movie: &Path,
+    media: Option<&InputIdentity>,
     explicit: Option<PathBuf>,
     language: Option<&str>,
     cache: &Path,
@@ -333,7 +245,9 @@ pub(crate) fn resolve_cues_detailed(
             origin: CueOrigin::None,
         };
     }
-    if cache_meta_matches(cache, "embedded", movie, language, evidence_floor) {
+    let embedded = cache_check(cache, "embedded", movie, media, language, evidence_floor);
+    log_cache_miss(cache, embedded);
+    if embedded.is_hit() {
         info!(path = %cache.display(), "reusing embedded-track dialogue cues");
         return ResolvedCues {
             cues: exact(cache.to_path_buf()),
@@ -341,7 +255,7 @@ pub(crate) fn resolve_cues_detailed(
         };
     }
     if extract_embedded(movie, cache) {
-        write_cache_meta(cache, "embedded", movie, language, evidence_floor);
+        write_cache_meta(cache, "embedded", movie, media, language, evidence_floor);
         info!("using embedded subtitle track as dialogue cues");
         return ResolvedCues {
             cues: exact(cache.to_path_buf()),
@@ -351,7 +265,9 @@ pub(crate) fn resolve_cues_detailed(
     // Key the derived-cue cache on the evidence floor so reruns with a
     // different floor re-derive instead of silently reusing stale cues.
     let stt = cache.with_extension(format!("stt-{evidence_floor}.srt"));
-    if cache_meta_matches(&stt, "stt", movie, language, evidence_floor) {
+    let derived = cache_check(&stt, "stt", movie, media, language, evidence_floor);
+    log_cache_miss(&stt, derived);
+    if derived.is_hit() {
         info!(path = %stt.display(), "reusing speech-to-text dialogue cues");
         return ResolvedCues {
             cues: Some(Cues {
@@ -362,7 +278,7 @@ pub(crate) fn resolve_cues_detailed(
         };
     }
     if transcribe(movie, &stt, evidence_floor, language) {
-        write_cache_meta(&stt, "stt", movie, language, evidence_floor);
+        write_cache_meta(&stt, "stt", movie, media, language, evidence_floor);
         info!(path = %stt.display(), "derived dialogue cues by speech-to-text");
         return ResolvedCues {
             cues: Some(Cues {
@@ -390,9 +306,32 @@ pub(crate) fn resolve_cues(
     resolve_cues_detailed(movie, explicit, language, cache, auto, evidence_floor).cues
 }
 
+fn log_cache_miss(path: &Path, check: CacheCheck) {
+    match check {
+        CacheCheck::MissingMetadata => warn!(
+            cache = %path.display(),
+            "ignoring dialogue cue cache with unknown origin (missing metadata)"
+        ),
+        CacheCheck::UnreadableMetadata => warn!(
+            cache = %path.display(),
+            "ignoring dialogue cue cache with unreadable origin metadata"
+        ),
+        CacheCheck::MetadataOnly => warn!(
+            cache = %path.display(),
+            "dialogue cue cache is bound to source metadata only; rebuilding it once under --verify-input-content"
+        ),
+        CacheCheck::ContentChanged => warn!(
+            cache = %path.display(),
+            "dialogue cue cache was built from different source content; rebuilding it"
+        ),
+        _ => {}
+    }
+}
+
 /// Dry-run counterpart of [`resolve_cues_detailed`]: never invokes ffmpeg or
 /// the transcriber and never writes cache files. An auto-derived lookup with
 /// no reusable cache is reported as `PendingAuto`.
+#[cfg(test)]
 pub(crate) fn preview_cues(
     movie: &Path,
     explicit: Option<&Path>,
@@ -401,50 +340,99 @@ pub(crate) fn preview_cues(
     auto: bool,
     evidence_floor: f32,
 ) -> ResolvedCues {
+    preview_cues_with_media(movie, None, explicit, language, cache, auto, evidence_floor).0
+}
+
+pub(crate) fn preview_cues_with_media(
+    movie: &Path,
+    media: Option<&InputIdentity>,
+    explicit: Option<&Path>,
+    language: Option<&str>,
+    cache: &Path,
+    auto: bool,
+    evidence_floor: f32,
+) -> (ResolvedCues, String) {
     if let Some(path) = explicit {
-        return ResolvedCues {
-            cues: Some(Cues {
-                path: path.to_path_buf(),
-                derived: false,
-            }),
-            origin: CueOrigin::Explicit,
-        };
+        return (
+            ResolvedCues {
+                cues: Some(Cues {
+                    path: path.to_path_buf(),
+                    derived: false,
+                }),
+                origin: CueOrigin::Explicit,
+            },
+            "explicit cue file; validated by its own content, not the source".to_string(),
+        );
     }
     if let Some(found) = sidecar_candidates(movie, language)
         .into_iter()
         .find(|p| has_cues(p))
     {
-        return ResolvedCues {
-            cues: exact(found),
-            origin: CueOrigin::Sidecar,
-        };
+        return (
+            ResolvedCues {
+                cues: exact(found),
+                origin: CueOrigin::Sidecar,
+            },
+            "sidecar subtitle file; validated by its own content, not the source".to_string(),
+        );
     }
     if !auto {
-        return ResolvedCues {
-            cues: None,
-            origin: CueOrigin::None,
-        };
+        return (
+            ResolvedCues {
+                cues: None,
+                origin: CueOrigin::None,
+            },
+            "auto cue derivation disabled (--no-auto-cues); no cue cache is consulted".to_string(),
+        );
     }
-    if cache_meta_matches(cache, "embedded", movie, language, evidence_floor) {
-        return ResolvedCues {
-            cues: exact(cache.to_path_buf()),
-            origin: CueOrigin::Embedded,
-        };
+    let embedded = cache_check(cache, "embedded", movie, media, language, evidence_floor);
+    if embedded.is_hit() {
+        return (
+            ResolvedCues {
+                cues: exact(cache.to_path_buf()),
+                origin: CueOrigin::Embedded,
+            },
+            "reuse embedded-track cue cache".to_string(),
+        );
     }
     let stt = cache.with_extension(format!("stt-{evidence_floor}.srt"));
-    if cache_meta_matches(&stt, "stt", movie, language, evidence_floor) {
-        return ResolvedCues {
-            cues: Some(Cues {
-                path: stt,
-                derived: true,
-            }),
-            origin: CueOrigin::Derived,
-        };
+    let derived = cache_check(&stt, "stt", movie, media, language, evidence_floor);
+    if derived.is_hit() {
+        return (
+            ResolvedCues {
+                cues: Some(Cues {
+                    path: stt,
+                    derived: true,
+                }),
+                origin: CueOrigin::Derived,
+            },
+            "reuse speech-to-text cue cache".to_string(),
+        );
     }
-    ResolvedCues {
-        cues: None,
-        origin: CueOrigin::PendingAuto,
-    }
+    let decision = match (embedded, derived) {
+        (CacheCheck::MetadataOnly, _) | (_, CacheCheck::MetadataOnly) => {
+            "rebuild cached dialogue cues once: the cache is bound to source metadata only \
+             and verified mode requires a content digest"
+                .to_string()
+        }
+        (CacheCheck::ContentChanged, _) | (_, CacheCheck::ContentChanged) => {
+            "rebuild cached dialogue cues: cached media content no longer matches the source"
+                .to_string()
+        }
+        (CacheCheck::MissingMetadata | CacheCheck::UnreadableMetadata, _)
+        | (_, CacheCheck::MissingMetadata | CacheCheck::UnreadableMetadata) => {
+            "rebuild dialogue cue cache: existing cache metadata is missing or unreadable"
+                .to_string()
+        }
+        _ => "derive dialogue cues on run when no reusable cache exists".to_string(),
+    };
+    (
+        ResolvedCues {
+            cues: None,
+            origin: CueOrigin::PendingAuto,
+        },
+        decision,
+    )
 }
 
 #[cfg(test)]

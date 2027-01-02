@@ -428,6 +428,12 @@ pub enum Commands {
         /// Min VAD evidence for a derived cue (default 0.1; env MRPLAY_DERIVED_CUE_EVIDENCE_FLOOR).
         #[arg(long)]
         derived_cue_evidence_floor: Option<f32>,
+        /// Verify input media content before reusing a checkpoint or derived cue cache.
+        /// Streams the whole input once per run (extra I/O) and records the digest in the
+        /// checkpoint, source fingerprint and cue cache metadata; metadata-only checkpoints
+        /// and caches are rebuilt once. Default reuses path, size and mtime only (#408).
+        #[arg(long)]
+        verify_input_content: bool,
     },
     /// Inspect, validate and re-generate the manifest for a production run directory.
     Report {

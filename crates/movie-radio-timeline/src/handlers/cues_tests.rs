@@ -25,6 +25,22 @@ fn exact_cues(path: PathBuf) -> Option<Cues> {
     })
 }
 
+fn test_write_meta(path: &Path, origin: &str, movie: &Path, language: Option<&str>, floor: f32) {
+    let media = InputIdentity::capture(movie).ok();
+    write_cache_meta(path, origin, movie, media.as_ref(), language, floor);
+}
+
+fn test_meta_matches(
+    path: &Path,
+    origin: &str,
+    movie: &Path,
+    language: Option<&str>,
+    floor: f32,
+) -> bool {
+    let media = InputIdentity::capture(movie).ok();
+    cache_check(path, origin, movie, media.as_ref(), language, floor).is_hit()
+}
+
 #[test]
 fn explicit_wins_and_sidecar_is_found() {
     let dir = tempfile::tempdir().unwrap();
@@ -51,10 +67,10 @@ fn caches_are_reused_and_speech_to_text_is_marked_derived() {
     assert_eq!(resolve_cues(&movie, None, None, &cache, false, 0.1), None);
     std::fs::write(&cache, CUE).unwrap();
     assert!(
-        !cache_meta_matches(&cache, "embedded", &movie, None, 0.1),
+        !test_meta_matches(&cache, "embedded", &movie, None, 0.1),
         "legacy cache without metadata must not be trusted"
     );
-    write_cache_meta(&cache, "embedded", &movie, None, 0.1);
+    test_write_meta(&cache, "embedded", &movie, None, 0.1);
     assert_eq!(
         resolve_cues(&movie, None, None, &cache, true, 0.1),
         exact_cues(cache.clone())
@@ -62,7 +78,7 @@ fn caches_are_reused_and_speech_to_text_is_marked_derived() {
     std::fs::remove_file(&cache).unwrap();
     let stt = dir.path().join("film.cues.stt-0.1.srt");
     std::fs::write(&stt, CUE).unwrap();
-    write_cache_meta(&stt, "stt", &movie, None, 0.1);
+    test_write_meta(&stt, "stt", &movie, None, 0.1);
     assert_eq!(
         resolve_cues(&movie, None, None, &cache, true, 0.1),
         Some(Cues {
@@ -80,8 +96,8 @@ fn cue_cache_metadata_binds_media_language_and_floor() {
     std::fs::write(&movie, b"v1").unwrap();
     let cache = dir.path().join("cues.srt");
     std::fs::write(&cache, CUE).unwrap();
-    write_cache_meta(&cache, "embedded", &movie, Some("de"), 0.1);
-    assert!(cache_meta_matches(
+    test_write_meta(&cache, "embedded", &movie, Some("de"), 0.1);
+    assert!(test_meta_matches(
         &cache,
         "embedded",
         &movie,
@@ -90,11 +106,11 @@ fn cue_cache_metadata_binds_media_language_and_floor() {
     ));
     std::fs::write(&movie, b"v2-longer").unwrap();
     assert!(
-        !cache_meta_matches(&cache, "embedded", &movie, Some("de"), 0.1),
+        !test_meta_matches(&cache, "embedded", &movie, Some("de"), 0.1),
         "media identity change must miss the cache"
     );
-    write_cache_meta(&cache, "embedded", &movie, Some("de"), 0.1);
-    assert!(cache_meta_matches(
+    test_write_meta(&cache, "embedded", &movie, Some("de"), 0.1);
+    assert!(test_meta_matches(
         &cache,
         "embedded",
         &movie,
@@ -104,15 +120,78 @@ fn cue_cache_metadata_binds_media_language_and_floor() {
 
     let stt = dir.path().join("cues.stt-0.1.srt");
     std::fs::write(&stt, CUE).unwrap();
-    write_cache_meta(&stt, "stt", &movie, Some("de"), 0.1);
-    assert!(cache_meta_matches(&stt, "stt", &movie, Some("de"), 0.1));
+    test_write_meta(&stt, "stt", &movie, Some("de"), 0.1);
+    assert!(test_meta_matches(&stt, "stt", &movie, Some("de"), 0.1));
     assert!(
-        !cache_meta_matches(&stt, "stt", &movie, Some("en"), 0.1),
+        !test_meta_matches(&stt, "stt", &movie, Some("en"), 0.1),
         "STT language change must miss the cache"
     );
     assert!(
-        !cache_meta_matches(&stt, "stt", &movie, Some("de"), 0.2),
+        !test_meta_matches(&stt, "stt", &movie, Some("de"), 0.2),
         "evidence floor change must miss the cache"
+    );
+}
+
+#[test]
+fn verified_cache_rejects_same_metadata_content_change_and_metadata_only_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let movie = dir.path().join("film.mp4");
+    std::fs::write(&movie, b"v1").unwrap();
+    let mtime = std::fs::metadata(&movie).unwrap().modified().unwrap();
+    let cache = dir.path().join("cues.srt");
+    std::fs::write(&cache, CUE).unwrap();
+    let media_a = InputIdentity::capture_verified(&movie).unwrap();
+    write_cache_meta(&cache, "embedded", &movie, Some(&media_a), None, 0.1);
+    assert!(cache_check(&cache, "embedded", &movie, Some(&media_a), None, 0.1).is_hit());
+    let metadata_a = InputIdentity::capture(&movie).unwrap();
+    assert!(cache_check(&cache, "embedded", &movie, Some(&metadata_a), None, 0.1).is_hit());
+
+    std::fs::write(&movie, b"v2").unwrap();
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&movie)
+        .unwrap();
+    file.set_times(std::fs::FileTimes::new().set_modified(mtime))
+        .unwrap();
+    let media_b = InputIdentity::capture_verified(&movie).unwrap();
+    assert_eq!(media_a.size_bytes, media_b.size_bytes);
+    assert_eq!(media_a.modified_unix_ms, media_b.modified_unix_ms);
+    assert_eq!(
+        cache_check(&cache, "embedded", &movie, Some(&media_b), None, 0.1),
+        CacheCheck::ContentChanged
+    );
+
+    write_cache_meta(&cache, "embedded", &movie, Some(&metadata_a), None, 0.1);
+    assert_eq!(
+        cache_check(&cache, "embedded", &movie, Some(&media_b), None, 0.1),
+        CacheCheck::MetadataOnly
+    );
+
+    let stt = dir.path().join("cues.stt-0.1.srt");
+    std::fs::write(&stt, CUE).unwrap();
+    write_cache_meta(&stt, "stt", &movie, Some(&media_a), Some("de"), 0.1);
+    assert_eq!(
+        cache_check(&stt, "stt", &movie, Some(&media_b), Some("de"), 0.1),
+        CacheCheck::ContentChanged
+    );
+
+    let explicit = dir.path().join("explicit.srt");
+    std::fs::write(&explicit, CUE).unwrap();
+    let resolved = resolve_cues_with_media(
+        &movie,
+        Some(&media_b),
+        Some(explicit.clone()),
+        None,
+        &cache,
+        true,
+        0.1,
+    );
+    assert_eq!(
+        resolved,
+        ResolvedCues {
+            cues: exact_cues(explicit),
+            origin: CueOrigin::Explicit,
+        }
     );
 }
 
@@ -159,6 +238,58 @@ fn speech_to_text_cache_misses_on_media_or_language_change() {
     let floor_miss = resolve_cues_detailed(&movie, None, Some("en"), &cache, true, 0.2);
     assert_eq!(floor_miss.origin, CueOrigin::Derived);
     assert_eq!(std::fs::read_to_string(&counter).unwrap().len(), 4);
+    std::env::remove_var(ENV_PYTHON);
+}
+
+#[cfg(unix)]
+#[test]
+fn verified_speech_to_text_cache_rebuilds_once_after_same_metadata_content_change() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let movie = dir.path().join("film.mp4");
+    std::fs::write(&movie, b"v1").unwrap();
+    let mtime = std::fs::metadata(&movie).unwrap().modified().unwrap();
+    let counter = dir.path().join("calls.txt");
+    let stub = dir.path().join("fake_python.py");
+    let script = format!(
+        "#!/usr/bin/env python3\n\
+         import pathlib, sys\n\
+         c = pathlib.Path(r'{}')\n\
+         c.write_text((c.read_text() if c.exists() else '') + 'x')\n\
+         pathlib.Path(sys.argv[3]).write_text('1\\n00:00:01,000 --> 00:00:02,000\\n[speech]\\n\\n')\n",
+        counter.display()
+    );
+    std::fs::write(&stub, script).unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::env::set_var(ENV_PYTHON, &stub);
+    let cache = dir.path().join("cache.srt");
+
+    let media_a = InputIdentity::capture_verified(&movie).unwrap();
+    let first = resolve_cues_with_media(&movie, Some(&media_a), None, None, &cache, true, 0.1);
+    assert_eq!(first.origin, CueOrigin::Derived);
+    assert_eq!(std::fs::read_to_string(&counter).unwrap().len(), 1);
+    let hit = resolve_cues_with_media(&movie, Some(&media_a), None, None, &cache, true, 0.1);
+    assert_eq!(hit.origin, CueOrigin::Derived);
+    assert_eq!(std::fs::read_to_string(&counter).unwrap().len(), 1);
+
+    std::fs::write(&movie, b"v2").unwrap();
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&movie)
+        .unwrap();
+    file.set_times(std::fs::FileTimes::new().set_modified(mtime))
+        .unwrap();
+    let media_b = InputIdentity::capture_verified(&movie).unwrap();
+    assert_eq!(media_a.size_bytes, media_b.size_bytes);
+    assert_eq!(media_a.modified_unix_ms, media_b.modified_unix_ms);
+    let rebuilt = resolve_cues_with_media(&movie, Some(&media_b), None, None, &cache, true, 0.1);
+    assert_eq!(rebuilt.origin, CueOrigin::Derived);
+    assert_eq!(std::fs::read_to_string(&counter).unwrap().len(), 2);
+    let hit_b = resolve_cues_with_media(&movie, Some(&media_b), None, None, &cache, true, 0.1);
+    assert_eq!(hit_b.origin, CueOrigin::Derived);
+    assert_eq!(std::fs::read_to_string(&counter).unwrap().len(), 2);
     std::env::remove_var(ENV_PYTHON);
 }
 

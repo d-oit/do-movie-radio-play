@@ -410,6 +410,10 @@ pub enum Commands {
         /// Narration language (text and TTS): `de` (default) or `en`.
         #[arg(long)]
         language: Option<String>,
+        /// Zero-based source audio ordinal (`0:a:N`) for multilingual films
+        /// (default: ffmpeg automatic selection).
+        #[arg(long, value_name = "N")]
+        audio_track: Option<usize>,
         /// Gap confidence threshold (default 0.8; lower narrates more gaps).
         #[arg(long)]
         gap_confidence: Option<f32>,

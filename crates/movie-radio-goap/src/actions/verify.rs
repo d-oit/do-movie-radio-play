@@ -103,6 +103,7 @@ impl Action for VerifyQuality {
             false,
             10,
             None,
+            ctx.audio_track,
         )
         .context("quality verification failed")?;
 

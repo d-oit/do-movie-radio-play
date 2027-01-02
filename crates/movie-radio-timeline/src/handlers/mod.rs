@@ -9,6 +9,7 @@ use movie_radio_learning::calibrator::{apply_calibration_report, run_calibration
 use movie_radio_learning::profiles::CalibrationProfile;
 use movie_radio_pipeline::pipeline::tags::TagRules;
 
+mod cue_tuning;
 mod cues;
 mod cues_cache;
 pub mod extract;

@@ -1,12 +1,21 @@
 //! Run-path validation and effective configuration helpers for `produce`.
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 
 use super::super::cues::CueTuning;
 use super::super::paths::{self, Claim};
 use super::{ProduceOptions, LEARNING_STATE_FILE};
+use movie_radio_pipeline::pipeline::decode::{resolve_audio_track, AudioTrackSelection};
 use movie_radio_types::{AnalysisConfig, AppConfig};
+
+pub(super) fn resolve_source_audio_track(
+    path: &Path,
+    requested: Option<usize>,
+) -> Result<AudioTrackSelection> {
+    resolve_audio_track(path, requested)
+        .with_context(|| format!("cannot resolve source audio track for {}", path.display()))
+}
 
 pub(super) fn validate_paths(opts: &ProduceOptions) -> Result<()> {
     let candidates = [

@@ -4,13 +4,26 @@ use std::{path::Path, process::Command};
 use movie_radio_types::TimelineError;
 
 pub fn decode_via_ffmpeg(path: &Path, target_sample_rate: u32) -> Result<(Vec<f32>, u32)> {
-    let output = Command::new("ffmpeg")
+    decode_via_ffmpeg_with_track(path, target_sample_rate, None)
+}
+
+pub fn decode_via_ffmpeg_with_track(
+    path: &Path,
+    target_sample_rate: u32,
+    audio_track: Option<usize>,
+) -> Result<(Vec<f32>, u32)> {
+    let mut command = Command::new("ffmpeg");
+    command
         .arg("-nostdin")
         .arg("-protocol_whitelist")
         .arg("file,pipe,fd")
         .args(["-hide_banner", "-loglevel", "error"])
         .arg("-i")
-        .arg(path)
+        .arg(path);
+    if let Some(track) = audio_track {
+        command.arg("-map").arg(format!("0:a:{track}"));
+    }
+    let output = command
         .args([
             "-vn",
             "-ac",
@@ -26,6 +39,12 @@ pub fn decode_via_ffmpeg(path: &Path, target_sample_rate: u32) -> Result<(Vec<f3
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+        if let Some(track) = audio_track {
+            bail!(TimelineError::Decode(format!(
+                "audio track {track} is unavailable or unsupported by ffmpeg: {}",
+                stderr.trim()
+            )));
+        }
         if stderr.contains("Stream map") || stderr.contains("could not find") {
             bail!(TimelineError::Decode(stderr));
         }

@@ -19,6 +19,16 @@ pub fn extract_segment_audio(
     segment: &Segment,
     output_path: &Path,
 ) -> Result<()> {
+    extract_segment_audio_with_track(media_path, segment, output_path, None)
+}
+
+/// Extracts a segment from an explicit zero-based source audio ordinal.
+pub fn extract_segment_audio_with_track(
+    media_path: &Path,
+    segment: &Segment,
+    output_path: &Path,
+    audio_track: Option<usize>,
+) -> Result<()> {
     reject_traversal(media_path, "media path")?;
     reject_traversal(output_path, "output path")?;
     let start_sec = segment.start_ms as f64 / 1000.0;
@@ -39,7 +49,8 @@ pub fn extract_segment_audio(
         "extracting audio segment"
     );
 
-    let output = Command::new("ffmpeg")
+    let mut command = Command::new("ffmpeg");
+    command
         .arg("-nostdin")
         .arg("-protocol_whitelist")
         .arg("file,pipe,fd")
@@ -51,7 +62,11 @@ pub fn extract_segment_audio(
             &format!("{start_sec}"),
         ])
         .arg("-i")
-        .arg(media_path)
+        .arg(media_path);
+    if let Some(track) = audio_track {
+        command.arg("-map").arg(format!("0:a:{track}"));
+    }
+    let output = command
         .args([
             "-t",
             &duration_str,
@@ -70,6 +85,12 @@ pub fn extract_segment_audio(
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+        if let Some(track) = audio_track {
+            bail!(
+                "audio track {track} is unavailable or unsupported for segment extraction: {}",
+                stderr.trim()
+            );
+        }
         bail!("ffmpeg extraction failed: {stderr}");
     }
 

@@ -16,7 +16,10 @@ report can name the exact weights that produced it.
 import argparse
 import hashlib
 import json
+import os
+import subprocess
 import sys
+import tempfile
 
 from cue_gate import DEFAULT_GATE_MAX_CUE_SECONDS, keep_cue, peak_evidences
 
@@ -83,6 +86,51 @@ def gate_by_vad_evidence(
     return kept
 
 
+def extract_audio_track(media: str, ordinal: int) -> str:
+    """Decode one audio ordinal to a temporary 16 kHz mono WAV for PyAV/Whisper."""
+    fd, path = tempfile.mkstemp(prefix="mrplay-track-", suffix=".wav")
+    os.close(fd)
+    cmd = [
+        "ffmpeg",
+        "-nostdin",
+        "-protocol_whitelist",
+        "file,pipe,fd",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        media,
+        "-map",
+        f"0:a:{ordinal}",
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        "-y",
+        path,
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+    except OSError as exc:
+        os.unlink(path)
+        print(
+            f"error: cannot map audio track {ordinal} ({exc}); ffmpeg is required "
+            "for --audio-track",
+            file=sys.stderr,
+        )
+        raise SystemExit(4)
+    if proc.returncode != 0:
+        os.unlink(path)
+        detail = proc.stderr.strip() or f"ffmpeg exited with {proc.returncode}"
+        print(
+            f"error: audio track {ordinal} is unavailable or unsupported: {detail}",
+            file=sys.stderr,
+        )
+        raise SystemExit(4)
+    return path
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("media")
@@ -93,6 +141,8 @@ def main() -> int:
     ap.add_argument("--cache-dir", default=None,
                     help="model download cache; recorded in the metadata sidecar")
     ap.add_argument("--language", default=None)
+    ap.add_argument("--audio-track", type=int, default=None,
+                    help="zero-based source audio ordinal (maps ffmpeg 0:a:N)")
     ap.add_argument("--vad", action=argparse.BooleanOptionalAction, default=False,
                     help="whisper's VAD pre-filter: ~6x faster but drops short shouts over loud action "
                     "(measured: dialogue leak 6.4%% vs 3.1%% on Tears of Steel)")
@@ -105,6 +155,21 @@ def main() -> int:
     ap.add_argument("--meta-out", default=None,
                     help="write decode/model identity metadata here (default: OUT.meta.json)")
     args = ap.parse_args()
+    media = args.media
+    extracted = extract_audio_track(media, args.audio_track) if args.audio_track is not None else None
+    if extracted is not None:
+        media = extracted
+    try:
+        return run_transcription(args, media)
+    finally:
+        if extracted is not None:
+            try:
+                os.unlink(extracted)
+            except OSError:
+                pass
+
+
+def run_transcription(args, media: str) -> int:
     model = WhisperModel(
         args.model,
         device="cpu",
@@ -113,7 +178,7 @@ def main() -> int:
         download_root=args.cache_dir,
     )
     segments, _ = model.transcribe(
-        args.media,
+        media,
         language=args.language,
         vad_filter=args.vad,
         vad_parameters={"min_silence_duration_ms": 400, "threshold": args.vad_threshold},
@@ -138,7 +203,7 @@ def main() -> int:
             cur.append(w)
         cues.append((cur[0].start, cur[-1].end))
     cues = gate_by_vad_evidence(
-        args.media, cues, args.min_vad_evidence, args.gate_max_cue_seconds
+        media, cues, args.min_vad_evidence, args.gate_max_cue_seconds
     )
     with open(args.out, "w", encoding="utf-8") as fh:
         for i, (a, b) in enumerate(cues, 1):
@@ -163,6 +228,7 @@ def main() -> int:
                     "vad_threshold": args.vad_threshold,
                     "min_vad_evidence": args.min_vad_evidence,
                     "gate_max_cue_seconds": args.gate_max_cue_seconds,
+                    "audio_track": args.audio_track,
                 },
                 "cue_count": len(cues),
                 "output_sha256": digest,

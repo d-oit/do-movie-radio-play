@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use movie_radio_goap::production::{self, file_digest, fingerprint, input_class, InputIdentity};
+use movie_radio_pipeline::pipeline::decode::AudioTrackSelection;
 use movie_radio_types::{AnalysisConfig, AppConfig, NarratorConfig};
 use movie_radio_voice::config::VoiceSynthesisConfig;
 
@@ -14,6 +15,7 @@ use super::{goal_state, ProduceOptions};
 pub(super) struct FingerprintInputs<'a> {
     pub opts: &'a ProduceOptions,
     pub input: &'a InputIdentity,
+    pub audio_track: Option<usize>,
     pub voice: &'a VoiceSynthesisConfig,
     pub deliverable: &'a Path,
     pub timeline: Option<&'a Path>,
@@ -35,7 +37,10 @@ pub(super) fn run_fingerprints(inputs: &FingerprintInputs<'_>) -> Result<BTreeMa
     let deliverable = inputs.deliverable;
     let cfg = inputs.config;
     let mut map = BTreeMap::new();
-    let source = input.fingerprint_label();
+    let source = match inputs.audio_track {
+        Some(track) => format!("{}|audio_track={track}", input.fingerprint_label()),
+        None => input.fingerprint_label(),
+    };
     map.insert(
         input_class::SOURCE.to_string(),
         fingerprint(&[("source", source)]),
@@ -183,6 +188,7 @@ pub(super) fn print_graph(
     voice: &VoiceSynthesisConfig,
     cache_decision: &str,
     checkpoint_decision: &str,
+    audio_selection: &AudioTrackSelection,
 ) {
     let goal = goal_state(opts);
     let required = production::required_stages(&goal);
@@ -205,6 +211,7 @@ pub(super) fn print_graph(
     }
     println!("  cue cache:    {cache_decision}");
     println!("  checkpoint:   {checkpoint_decision}");
+    println!("  audio track:  {}", audio_selection.describe());
     println!(
         "  voice chain:  {} (language={} voice_id={})",
         voice.fallback_chain.join(" -> "),

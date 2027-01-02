@@ -15,6 +15,8 @@ pub(super) struct CueCacheMeta {
     pub media_modified_unix_ns: u64,
     pub language: Option<String>,
     pub evidence_floor_bits: u32,
+    #[serde(default)]
+    pub audio_track: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +62,7 @@ pub(super) fn write_cache_meta(
     media: Option<&InputIdentity>,
     language: Option<&str>,
     evidence_floor: f32,
+    audio_track: Option<usize>,
 ) {
     let Some(media) = media else {
         tracing::warn!(
@@ -77,6 +80,7 @@ pub(super) fn write_cache_meta(
             .filter(|value| !value.trim().is_empty())
             .map(|value| value.trim().to_string()),
         evidence_floor_bits: evidence_floor.to_bits(),
+        audio_track: if origin == "stt" { audio_track } else { None },
     };
     let meta_path = cache_meta_path(path);
     let bytes = match serde_json::to_vec_pretty(&meta) {
@@ -106,6 +110,7 @@ pub(super) fn cache_check(
     media: Option<&InputIdentity>,
     language: Option<&str>,
     evidence_floor: f32,
+    audio_track: Option<usize>,
 ) -> CacheCheck {
     if !super::cues::has_cues(path) {
         return CacheCheck::NoCues;
@@ -128,7 +133,10 @@ pub(super) fn cache_check(
         let language = language
             .filter(|value| !value.trim().is_empty())
             .map(|value| value.trim().to_string());
-        if meta.language != language || meta.evidence_floor_bits != evidence_floor.to_bits() {
+        if meta.language != language
+            || meta.evidence_floor_bits != evidence_floor.to_bits()
+            || meta.audio_track != audio_track
+        {
             return CacheCheck::SettingsMismatch;
         }
     }

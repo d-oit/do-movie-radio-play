@@ -71,6 +71,7 @@ pub fn verify_timeline(
     use_fingerprints: bool,
     fingerprint_threshold: u32,
     learning_db_path: Option<std::path::PathBuf>,
+    audio_track: Option<usize>,
 ) -> Result<VerificationReport> {
     let media_path_buf = media_path.to_path_buf();
     let media_exists = media_path_buf.exists();
@@ -128,7 +129,7 @@ pub fn verify_timeline(
         }
 
         let (analysis, fingerprints) = if media_exists {
-            analyze_segment_with_fingerprints(&media_path_buf, segment, &thresholds)
+            analyze_segment_with_fingerprints(&media_path_buf, segment, &thresholds, audio_track)
         } else {
             (
                 Ok(SegmentAnalysis {
@@ -310,7 +311,7 @@ fn analyze_segment(
     segment: &Segment,
     thresholds: &AppliedThresholds,
 ) -> Result<SegmentAnalysis> {
-    let (analysis, _) = analyze_segment_with_fingerprints(media_path, segment, thresholds);
+    let (analysis, _) = analyze_segment_with_fingerprints(media_path, segment, thresholds, None);
     analysis
 }
 
@@ -318,6 +319,7 @@ fn analyze_segment_with_fingerprints(
     media_path: &Path,
     segment: &Segment,
     thresholds: &AppliedThresholds,
+    audio_track: Option<usize>,
 ) -> (Result<SegmentAnalysis>, Vec<fingerprint::Fingerprint>) {
     let temp_wav_res = tempfile::Builder::new()
         .prefix("segment_")
@@ -330,7 +332,9 @@ fn analyze_segment_with_fingerprints(
         Err(e) => return (Err(e), Vec::new()),
     };
 
-    if let Err(e) = extract_segment_audio(media_path, segment, &temp_wav) {
+    if let Err(e) =
+        extractor::extract_segment_audio_with_track(media_path, segment, &temp_wav, audio_track)
+    {
         return (Err(e), Vec::new());
     }
 

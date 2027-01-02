@@ -395,6 +395,7 @@ fn dry_run_fingerprints_match_execution_for_explicit_inputs() {
         &run_dir.join("cues.srt"),
         !opts.no_auto_cues,
         tuning.evidence_floor,
+        None,
     );
     let input = identify_input(&opts.input).expect("input");
     let voice = build_voice_config(&opts);
@@ -404,6 +405,7 @@ fn dry_run_fingerprints_match_execution_for_explicit_inputs() {
     let expected = graph::run_fingerprints(&graph::FingerprintInputs {
         opts: &opts,
         input: &input,
+        audio_track: None,
         voice: &voice,
         deliverable: &deliverable,
         timeline: opts.timeline.as_deref(),

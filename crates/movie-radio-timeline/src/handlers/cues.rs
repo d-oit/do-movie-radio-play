@@ -14,13 +14,11 @@ use tracing::{info, warn};
 
 use movie_radio_goap::production::InputIdentity;
 
+pub(crate) use super::cue_tuning::{resolve_cue_tuning, CueTuning};
 use super::cues_cache::{cache_check, write_cache_meta, CacheCheck};
 
 const TRANSCRIBE_SCRIPT: &str = "scripts/transcribe_cues.py";
 const ENV_PYTHON: &str = "MRPLAY_PYTHON";
-const ENV_PAD_MS: &str = "MRPLAY_DERIVED_CUE_PAD_MS";
-const ENV_EVIDENCE_FLOOR: &str = "MRPLAY_DERIVED_CUE_EVIDENCE_FLOOR";
-const MAX_DERIVED_CUE_PAD_MS: u64 = 4_000;
 
 /// Where the dialogue cues for a run came from, so fingerprints can tell an
 /// authored subtitle edit apart from a re-derived speech-to-text cache.
@@ -51,66 +49,6 @@ impl CueOrigin {
 pub(crate) struct ResolvedCues {
     pub cues: Option<Cues>,
     pub origin: CueOrigin,
-}
-
-/// Derived-cue tuning: pad applied around each speech-to-text cue when clipping
-/// narration gaps, and the minimum Silero VAD evidence a derived cue must
-/// carry. Both default to the shipped values so a run without overrides is
-/// byte-identical to the pre-config era; `radio-play`/`produce` flags win over
-/// the `MRPLAY_*` environment variables.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct CueTuning {
-    pub pad_ms: u64,
-    pub evidence_floor: f32,
-}
-
-impl Default for CueTuning {
-    fn default() -> Self {
-        Self {
-            pad_ms: movie_radio_goap::DEFAULT_DERIVED_CUE_PAD_MS,
-            evidence_floor: movie_radio_goap::DEFAULT_DERIVED_CUE_EVIDENCE_FLOOR,
-        }
-    }
-}
-
-pub(crate) fn resolve_cue_tuning(
-    flag_pad_ms: Option<u64>,
-    flag_evidence_floor: Option<f32>,
-) -> anyhow::Result<CueTuning> {
-    let defaults = CueTuning::default();
-    let pad_ms = match flag_pad_ms {
-        Some(v) => v,
-        None => env_parse::<u64>(ENV_PAD_MS)?.unwrap_or(defaults.pad_ms),
-    };
-    if pad_ms > MAX_DERIVED_CUE_PAD_MS {
-        anyhow::bail!("derived cue pad {pad_ms} ms is out of range 0..={MAX_DERIVED_CUE_PAD_MS}");
-    }
-    let evidence_floor = match flag_evidence_floor {
-        Some(v) => v,
-        None => env_parse::<f32>(ENV_EVIDENCE_FLOOR)?.unwrap_or(defaults.evidence_floor),
-    };
-    if !(0.0..=1.0).contains(&evidence_floor) {
-        anyhow::bail!("derived cue evidence floor {evidence_floor} is out of range 0.0..=1.0");
-    }
-    Ok(CueTuning {
-        pad_ms,
-        evidence_floor,
-    })
-}
-
-fn env_parse<T>(name: &str) -> anyhow::Result<Option<T>>
-where
-    T: std::str::FromStr,
-    T::Err: std::fmt::Display,
-{
-    std::env::var(name)
-        .ok()
-        .filter(|raw| !raw.trim().is_empty())
-        .map(|raw| {
-            raw.parse::<T>()
-                .map_err(|e| anyhow::anyhow!("{name}: not a valid value: {e}"))
-        })
-        .transpose()
 }
 
 /// Sidecar candidates, most specific first: `film.<lang>.srt`, then `film.srt`.
@@ -148,7 +86,13 @@ fn normalized_language(language: Option<&str>) -> Option<String> {
         .map(|value| value.trim().to_string())
 }
 
-fn transcribe(movie: &Path, out: &Path, evidence_floor: f32, language: Option<&str>) -> bool {
+fn transcribe(
+    movie: &Path,
+    out: &Path,
+    evidence_floor: f32,
+    language: Option<&str>,
+    audio_track: Option<usize>,
+) -> bool {
     let python = std::env::var(ENV_PYTHON).unwrap_or_else(|_| "python3".to_string());
     let mut cmd = Command::new(python);
     cmd.arg(TRANSCRIBE_SCRIPT).arg(movie).arg(out);
@@ -156,6 +100,9 @@ fn transcribe(movie: &Path, out: &Path, evidence_floor: f32, language: Option<&s
         .arg(evidence_floor.to_string());
     if let Some(language) = normalized_language(language) {
         cmd.arg("--language").arg(language);
+    }
+    if let Some(track) = audio_track {
+        cmd.arg("--audio-track").arg(track.to_string());
     }
     match cmd.output() {
         Ok(o) if o.status.success() && has_cues(out) => true,
@@ -201,6 +148,7 @@ pub(crate) fn resolve_cues_detailed(
     cache: &Path,
     auto: bool,
     evidence_floor: f32,
+    audio_track: Option<usize>,
 ) -> ResolvedCues {
     let media = InputIdentity::capture(movie).ok();
     resolve_cues_with_media(
@@ -211,6 +159,7 @@ pub(crate) fn resolve_cues_detailed(
         cache,
         auto,
         evidence_floor,
+        audio_track,
     )
 }
 
@@ -222,6 +171,7 @@ pub(crate) fn resolve_cues_with_media(
     cache: &Path,
     auto: bool,
     evidence_floor: f32,
+    audio_track: Option<usize>,
 ) -> ResolvedCues {
     if let Some(path) = explicit {
         return ResolvedCues {
@@ -245,7 +195,15 @@ pub(crate) fn resolve_cues_with_media(
             origin: CueOrigin::None,
         };
     }
-    let embedded = cache_check(cache, "embedded", movie, media, language, evidence_floor);
+    let embedded = cache_check(
+        cache,
+        "embedded",
+        movie,
+        media,
+        language,
+        evidence_floor,
+        audio_track,
+    );
     log_cache_miss(cache, embedded);
     if embedded.is_hit() {
         info!(path = %cache.display(), "reusing embedded-track dialogue cues");
@@ -255,7 +213,15 @@ pub(crate) fn resolve_cues_with_media(
         };
     }
     if extract_embedded(movie, cache) {
-        write_cache_meta(cache, "embedded", movie, media, language, evidence_floor);
+        write_cache_meta(
+            cache,
+            "embedded",
+            movie,
+            media,
+            language,
+            evidence_floor,
+            None,
+        );
         info!("using embedded subtitle track as dialogue cues");
         return ResolvedCues {
             cues: exact(cache.to_path_buf()),
@@ -264,8 +230,16 @@ pub(crate) fn resolve_cues_with_media(
     }
     // Key the derived-cue cache on the evidence floor so reruns with a
     // different floor re-derive instead of silently reusing stale cues.
-    let stt = cache.with_extension(format!("stt-{evidence_floor}.srt"));
-    let derived = cache_check(&stt, "stt", movie, media, language, evidence_floor);
+    let stt = stt_cache_path(cache, evidence_floor, audio_track);
+    let derived = cache_check(
+        &stt,
+        "stt",
+        movie,
+        media,
+        language,
+        evidence_floor,
+        audio_track,
+    );
     log_cache_miss(&stt, derived);
     if derived.is_hit() {
         info!(path = %stt.display(), "reusing speech-to-text dialogue cues");
@@ -277,8 +251,16 @@ pub(crate) fn resolve_cues_with_media(
             origin: CueOrigin::Derived,
         };
     }
-    if transcribe(movie, &stt, evidence_floor, language) {
-        write_cache_meta(&stt, "stt", movie, media, language, evidence_floor);
+    if transcribe(movie, &stt, evidence_floor, language, audio_track) {
+        write_cache_meta(
+            &stt,
+            "stt",
+            movie,
+            media,
+            language,
+            evidence_floor,
+            audio_track,
+        );
         info!(path = %stt.display(), "derived dialogue cues by speech-to-text");
         return ResolvedCues {
             cues: Some(Cues {
@@ -302,8 +284,27 @@ pub(crate) fn resolve_cues(
     cache: &Path,
     auto: bool,
     evidence_floor: f32,
+    audio_track: Option<usize>,
 ) -> Option<Cues> {
-    resolve_cues_detailed(movie, explicit, language, cache, auto, evidence_floor).cues
+    resolve_cues_detailed(
+        movie,
+        explicit,
+        language,
+        cache,
+        auto,
+        evidence_floor,
+        audio_track,
+    )
+    .cues
+}
+
+/// Audio-derived speech-to-text cues are keyed by the selected source track so
+/// switching tracks re-derives while retaining each track's own cache file.
+fn stt_cache_path(cache: &Path, evidence_floor: f32, audio_track: Option<usize>) -> PathBuf {
+    match audio_track {
+        Some(track) => cache.with_extension(format!("stt-{evidence_floor}.a{track}.srt")),
+        None => cache.with_extension(format!("stt-{evidence_floor}.srt")),
+    }
 }
 
 fn log_cache_miss(path: &Path, check: CacheCheck) {
@@ -339,8 +340,19 @@ pub(crate) fn preview_cues(
     cache: &Path,
     auto: bool,
     evidence_floor: f32,
+    audio_track: Option<usize>,
 ) -> ResolvedCues {
-    preview_cues_with_media(movie, None, explicit, language, cache, auto, evidence_floor).0
+    preview_cues_with_media(
+        movie,
+        None,
+        explicit,
+        language,
+        cache,
+        auto,
+        evidence_floor,
+        audio_track,
+    )
+    .0
 }
 
 pub(crate) fn preview_cues_with_media(
@@ -351,6 +363,7 @@ pub(crate) fn preview_cues_with_media(
     cache: &Path,
     auto: bool,
     evidence_floor: f32,
+    audio_track: Option<usize>,
 ) -> (ResolvedCues, String) {
     if let Some(path) = explicit {
         return (
@@ -385,7 +398,15 @@ pub(crate) fn preview_cues_with_media(
             "auto cue derivation disabled (--no-auto-cues); no cue cache is consulted".to_string(),
         );
     }
-    let embedded = cache_check(cache, "embedded", movie, media, language, evidence_floor);
+    let embedded = cache_check(
+        cache,
+        "embedded",
+        movie,
+        media,
+        language,
+        evidence_floor,
+        audio_track,
+    );
     if embedded.is_hit() {
         return (
             ResolvedCues {
@@ -395,8 +416,16 @@ pub(crate) fn preview_cues_with_media(
             "reuse embedded-track cue cache".to_string(),
         );
     }
-    let stt = cache.with_extension(format!("stt-{evidence_floor}.srt"));
-    let derived = cache_check(&stt, "stt", movie, media, language, evidence_floor);
+    let stt = stt_cache_path(cache, evidence_floor, audio_track);
+    let derived = cache_check(
+        &stt,
+        "stt",
+        movie,
+        media,
+        language,
+        evidence_floor,
+        audio_track,
+    );
     if derived.is_hit() {
         return (
             ResolvedCues {

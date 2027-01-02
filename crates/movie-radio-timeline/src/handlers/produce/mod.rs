@@ -29,12 +29,17 @@ mod tests;
 #[cfg(test)]
 mod tests_resume;
 #[cfg(test)]
+mod tests_tracks;
+#[cfg(test)]
 mod tests_workflow;
 
 use graph::{print_graph, run_fingerprints, FingerprintInputs};
 use metadata::{describe_checkpoint_decision, write_run_metadata};
 use observer::{ensure_complete, print_summary, CheckpointObserver};
-use validation::{effective_analysis_config, known_characters, validate_paths, validate_write_set};
+use validation::{
+    effective_analysis_config, known_characters, resolve_source_audio_track, validate_paths,
+    validate_write_set,
+};
 
 const CHECKPOINT_FILE: &str = "checkpoint.json";
 const LEARNING_STATE_FILE: &str = "learning_state.json";
@@ -55,6 +60,9 @@ pub struct ProduceOptions {
     pub subtitles: Option<PathBuf>,
     /// Narration language (text and TTS).
     pub language: Option<String>,
+    /// Explicit zero-based source audio ordinal (`0:a:N`); `None` keeps
+    /// automatic FFmpeg stream selection.
+    pub audio_track: Option<usize>,
     /// Gap confidence threshold (lower narrates more gaps).
     pub gap_confidence: Option<f32>,
     /// Do not derive dialogue cues when no subtitles are given.
@@ -115,6 +123,8 @@ pub(crate) fn run_produce(
             "verified input media content"
         );
     }
+    let audio_selection = resolve_source_audio_track(&opts.input, opts.audio_track)?;
+    let audio_track = audio_selection.ordinal;
     let voice = build_voice_config(&opts);
     let goal = goal_state(&opts);
     let analysis = effective_analysis_config(cfg);
@@ -129,11 +139,13 @@ pub(crate) fn run_produce(
             &cache,
             !opts.no_auto_cues,
             tuning.evidence_floor,
+            audio_track,
         );
         let known_characters = known_characters(cfg);
         let fingerprint_inputs = FingerprintInputs {
             opts: &opts,
             input: &input,
+            audio_track,
             voice: &voice,
             deliverable: &deliverable,
             timeline: opts.timeline.as_deref(),
@@ -158,6 +170,7 @@ pub(crate) fn run_produce(
             &voice,
             &cache_decision,
             &checkpoint_decision,
+            &audio_selection,
         );
         return Ok(());
     }
@@ -174,11 +187,13 @@ pub(crate) fn run_produce(
         cfg,
         &analysis,
         tuning,
+        audio_track,
         voice_orchestrator,
     )?;
     let fingerprint_inputs = FingerprintInputs {
         opts: &opts,
         input: &input,
+        audio_track,
         voice: &voice,
         deliverable: &deliverable,
         timeline: opts.timeline.as_deref(),
@@ -233,10 +248,12 @@ pub(crate) fn run_produce(
         }
         bail!(
             "produce failed: {err:#}\n  checkpoint kept at {}; continue with \
-             `timeline produce --input {} --resume {}`",
+             `timeline produce --input {} --resume {}{}`",
             checkpoint_path.display(),
             opts.input.display(),
-            checkpoint_path.display()
+            checkpoint_path.display(),
+            opts.audio_track
+                .map_or_else(String::new, |track| format!(" --audio-track {track}"))
         );
     }
     let saved = saved.context("checkpoint disappeared during a successful run")?;
@@ -330,9 +347,11 @@ fn build_context(
     cfg: &AppConfig,
     analysis: &AnalysisConfig,
     tuning: CueTuning,
+    audio_track: Option<usize>,
     voice_orchestrator: Option<std::sync::Arc<movie_radio_voice::voice::SynthesisOrchestrator>>,
 ) -> Result<(PipelineContext, CueOrigin)> {
     let mut ctx = PipelineContext::new(opts.input.clone(), deliverable);
+    ctx.audio_track = audio_track;
     ctx.config = analysis.clone();
     ctx.run_id = Some(movie_radio_goap::fallback_run_id(&ctx.movie_path));
     ctx.voice_config = Some(voice);
@@ -366,6 +385,7 @@ fn build_context(
         &cache,
         !opts.no_auto_cues,
         tuning.evidence_floor,
+        audio_track,
     );
     ctx.subtitles_derived = resolved.cues.as_ref().is_some_and(|c| c.derived);
     ctx.subtitles_path = resolved.cues.map(|c| c.path);

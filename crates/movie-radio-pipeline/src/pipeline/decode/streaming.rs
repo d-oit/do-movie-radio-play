@@ -106,7 +106,12 @@ fn shutdown(
     (status, diagnostics)
 }
 
-fn ffmpeg_command(program: &OsStr, path: &Path, target_sample_rate: u32) -> Command {
+fn ffmpeg_command(
+    program: &OsStr,
+    path: &Path,
+    target_sample_rate: u32,
+    audio_track: Option<usize>,
+) -> Command {
     let mut command = Command::new(program);
     command
         .arg("-nostdin")
@@ -114,7 +119,11 @@ fn ffmpeg_command(program: &OsStr, path: &Path, target_sample_rate: u32) -> Comm
         .arg("file,pipe,fd")
         .args(["-hide_banner", "-loglevel", "error"])
         .arg("-i")
-        .arg(path)
+        .arg(path);
+    if let Some(track) = audio_track {
+        command.arg("-map").arg(format!("0:a:{track}"));
+    }
+    command
         .args([
             "-vn",
             "-ac",
@@ -130,7 +139,11 @@ fn ffmpeg_command(program: &OsStr, path: &Path, target_sample_rate: u32) -> Comm
     command
 }
 
-fn decode_failure(status: Option<ExitStatus>, diagnostics: &Diagnostics) -> anyhow::Error {
+fn decode_failure(
+    status: Option<ExitStatus>,
+    diagnostics: &Diagnostics,
+    audio_track: Option<usize>,
+) -> anyhow::Error {
     let message = diagnostics.to_message();
     let detail = if message.trim().is_empty() {
         match status {
@@ -140,6 +153,13 @@ fn decode_failure(status: Option<ExitStatus>, diagnostics: &Diagnostics) -> anyh
     } else {
         message
     };
+    if let Some(track) = audio_track {
+        return TimelineError::Decode(format!(
+            "audio track {track} is unavailable or unsupported by ffmpeg: {}",
+            detail.trim()
+        ))
+        .into();
+    }
     TimelineError::Decode(detail).into()
 }
 
@@ -161,6 +181,27 @@ where
     )
 }
 
+/// [`stream_ffmpeg_chunks`] with an explicit zero-based audio ordinal.
+pub fn stream_ffmpeg_chunks_tracked<F>(
+    path: &Path,
+    target_sample_rate: u32,
+    chunk_duration_sec: u64,
+    audio_track: Option<usize>,
+    callback: F,
+) -> Result<()>
+where
+    F: FnMut(&[f32], usize) -> Result<()>,
+{
+    stream_ffmpeg_chunks_with_program_tracked(
+        OsStr::new("ffmpeg"),
+        path,
+        target_sample_rate,
+        chunk_duration_sec,
+        audio_track,
+        callback,
+    )
+}
+
 /// [`stream_ffmpeg_chunks`] against an explicit decoder binary.
 ///
 /// Crate-visible so tests can drive a fake decoder that floods stderr, fails
@@ -170,6 +211,27 @@ pub(super) fn stream_ffmpeg_chunks_with_program<F>(
     path: &Path,
     target_sample_rate: u32,
     chunk_duration_sec: u64,
+    callback: F,
+) -> Result<()>
+where
+    F: FnMut(&[f32], usize) -> Result<()>,
+{
+    stream_ffmpeg_chunks_with_program_tracked(
+        program,
+        path,
+        target_sample_rate,
+        chunk_duration_sec,
+        None,
+        callback,
+    )
+}
+
+pub(super) fn stream_ffmpeg_chunks_with_program_tracked<F>(
+    program: &OsStr,
+    path: &Path,
+    target_sample_rate: u32,
+    chunk_duration_sec: u64,
+    audio_track: Option<usize>,
     mut callback: F,
 ) -> Result<()>
 where
@@ -182,7 +244,7 @@ where
         ));
     }
 
-    let mut child = ffmpeg_command(program, path, target_sample_rate)
+    let mut child = ffmpeg_command(program, path, target_sample_rate, audio_track)
         .spawn()
         .context("failed to spawn ffmpeg for streaming")?;
 
@@ -265,7 +327,7 @@ where
     };
 
     if !status.is_some_and(|status| status.success()) {
-        return Err(decode_failure(status, &diagnostics));
+        return Err(decode_failure(status, &diagnostics, audio_track));
     }
 
     if total_samples_emitted == 0 {

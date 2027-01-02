@@ -40,6 +40,11 @@ pub(super) fn render(manifest: &RunManifest) -> String {
     );
     row(
         &mut html,
+        "Input verification",
+        &escape(&manifest.input_verification),
+    );
+    row(
+        &mut html,
         "Config hash",
         &format!("<code>{}</code>", escape(&manifest.config_hash)),
     );

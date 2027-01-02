@@ -25,6 +25,8 @@ pub struct RunMetadata {
     pub run_id: String,
     pub created_unix_ms: u64,
     pub input: InputIdentity,
+    #[serde(default = "default_input_verification")]
+    pub input_verification: String,
     pub config_hash: String,
     #[serde(default)]
     pub vad_engine: String,
@@ -59,6 +61,11 @@ impl RunMetadata {
             run_id: checkpoint.input.path.clone(),
             created_unix_ms: now_unix_ms(),
             input: checkpoint.input.clone(),
+            input_verification: if checkpoint.input.content_digest.is_some() {
+                crate::production::INPUT_VERIFICATION_CONTENT.to_string()
+            } else {
+                crate::production::INPUT_VERIFICATION_METADATA.to_string()
+            },
             config_hash: config_hash(&checkpoint.fingerprints),
             vad_engine: String::new(),
             vad_model: String::new(),
@@ -74,6 +81,10 @@ impl RunMetadata {
             max_cost_per_run_usd: 0.0,
         }
     }
+}
+
+fn default_input_verification() -> String {
+    crate::production::INPUT_VERIFICATION_METADATA.to_string()
 }
 
 pub fn write_run_metadata(run_dir: &Path, metadata: &RunMetadata) -> Result<()> {
@@ -134,6 +145,11 @@ pub fn build_manifest(run_dir: &Path) -> Result<RunManifest> {
         run_id: metadata.run_id.clone(),
         status,
         input: checkpoint.input.clone(),
+        input_verification: if metadata.input_verification.is_empty() {
+            default_input_verification()
+        } else {
+            metadata.input_verification.clone()
+        },
         input_fingerprint: checkpoint
             .fingerprints
             .get(input_class::SOURCE)

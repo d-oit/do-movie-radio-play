@@ -12,6 +12,7 @@
     "run_id",
     "status",
     "input",
+    "input_verification",
     "input_fingerprint",
     "config_hash",
     "stage_graph",
@@ -48,9 +49,11 @@
       "properties": {
         "path": { "type": "string" },
         "size_bytes": { "type": "integer", "minimum": 0 },
-        "modified_unix_ms": { "type": "integer", "minimum": 0 }
+        "modified_unix_ms": { "type": "integer", "minimum": 0 },
+        "content_digest": { "type": ["string", "null"] }
       }
     },
+    "input_verification": { "type": "string", "enum": ["metadata", "content"] },
     "input_fingerprint": { "type": "string" },
     "config_hash": { "type": "string" },
     "stage_graph": {

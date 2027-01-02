@@ -35,10 +35,7 @@ pub(super) fn run_fingerprints(inputs: &FingerprintInputs<'_>) -> Result<BTreeMa
     let deliverable = inputs.deliverable;
     let cfg = inputs.config;
     let mut map = BTreeMap::new();
-    let source = format!(
-        "{}|{}|{}",
-        input.path, input.size_bytes, input.modified_unix_ms
-    );
+    let source = input.fingerprint_label();
     map.insert(
         input_class::SOURCE.to_string(),
         fingerprint(&[("source", source)]),
@@ -178,11 +175,14 @@ fn credential_state(provider: &str) -> String {
 
 pub(super) fn print_graph(
     opts: &ProduceOptions,
+    input: &InputIdentity,
     run_dir: &Path,
     checkpoint_path: &Path,
     deliverable: &Path,
     fingerprints: &BTreeMap<String, String>,
     voice: &VoiceSynthesisConfig,
+    cache_decision: &str,
+    checkpoint_decision: &str,
 ) {
     let goal = goal_state(opts);
     let required = production::required_stages(&goal);
@@ -191,6 +191,20 @@ pub(super) fn print_graph(
     println!("  run dir:      {}", run_dir.display());
     println!("  checkpoint:   {}", checkpoint_path.display());
     println!("  deliverable:  {}", deliverable.display());
+    if opts.verify_input_content {
+        println!(
+            "  input check:  content (streamed {} bytes once; shared by source fingerprint \
+             and derived-cue cache metadata; extra I/O versus metadata mode)",
+            input.size_bytes
+        );
+    } else {
+        println!(
+            "  input check:  metadata (0 media bytes streamed; path, size and mtime only; \
+             pass --verify-input-content to stream the input once)"
+        );
+    }
+    println!("  cue cache:    {cache_decision}");
+    println!("  checkpoint:   {checkpoint_decision}");
     println!(
         "  voice chain:  {} (language={} voice_id={})",
         voice.fallback_chain.join(" -> "),

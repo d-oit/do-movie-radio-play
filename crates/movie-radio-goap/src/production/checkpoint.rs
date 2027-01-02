@@ -5,48 +5,16 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+pub use super::input_identity::{
+    file_digest, identify_input, identify_input_verified, InputIdentity,
+};
 use super::ProductionStage;
 
 /// Bumped when the on-disk layout changes in a way older records cannot honour.
 pub const SCHEMA_VERSION: u32 = 2;
-
-/// Stable identity of the source media: a stage is stale once this changes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InputIdentity {
-    pub path: String,
-    pub size_bytes: u64,
-    pub modified_unix_ms: u64,
-}
-
-impl InputIdentity {
-    pub fn capture(path: &Path) -> Result<Self> {
-        let meta = fs::metadata(path)
-            .with_context(|| format!("cannot stat input media: {}", path.display()))?;
-        let modified_unix_ms = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_millis() as u64);
-        Ok(Self {
-            path: path.to_string_lossy().to_string(),
-            size_bytes: meta.len(),
-            modified_unix_ms,
-        })
-    }
-
-    /// True when the file on disk is still the one this identity describes.
-    pub fn still_matches(&self, path: &Path) -> bool {
-        Self::capture(path).is_ok_and(|now| &now == self)
-    }
-}
-
-pub fn identify_input(path: &Path) -> Result<InputIdentity> {
-    InputIdentity::capture(path)
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactIntegrity {
@@ -240,27 +208,6 @@ fn artifact_integrity(path: &Path) -> Result<ArtifactIntegrity> {
     })
 }
 
-/// FNV-1a digest of a file, streamed so large audio artifacts stay cheap.
-pub fn file_digest(path: &Path) -> Result<String> {
-    let mut file =
-        fs::File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        let read = file
-            .read(&mut buffer)
-            .with_context(|| format!("cannot read {}", path.display()))?;
-        if read == 0 {
-            break;
-        }
-        for byte in &buffer[..read] {
-            hash ^= u64::from(*byte);
-            hash = hash.wrapping_mul(0x100_0000_01b3);
-        }
-    }
-    Ok(format!("{hash:016x}"))
-}
-
 /// Sibling `.part` path used to stage a file before its atomic rename.
 pub(crate) fn part_sibling(path: &Path) -> PathBuf {
     let mut name = path.file_name().map_or_else(
@@ -309,6 +256,44 @@ mod tests {
         let media = dir.join("movie.wav");
         fs::write(&media, b"RIFF").expect("write media");
         InputIdentity::capture(&media).expect("capture identity")
+    }
+
+    #[test]
+    fn verified_input_capture_streams_digest_and_detects_same_metadata_change() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let media = dir.path().join("movie.wav");
+        fs::write(&media, b"abcd").expect("write media");
+        let mtime = fs::metadata(&media)
+            .expect("metadata")
+            .modified()
+            .expect("mtime");
+
+        let metadata_only = InputIdentity::capture(&media).expect("capture metadata");
+        assert!(metadata_only.content_digest.is_none());
+        let verified_a = InputIdentity::capture_verified(&media).expect("capture verified");
+        assert_eq!(verified_a.content_digest.as_deref().map(str::len), Some(16));
+        assert!(verified_a.matches_metadata(&metadata_only));
+        assert!(verified_a.fingerprint_label().contains("content="));
+
+        fs::write(&media, b"abce").expect("same-size rewrite");
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(&media)
+            .expect("open media");
+        file.set_times(fs::FileTimes::new().set_modified(mtime))
+            .expect("restore mtime");
+        let verified_b = InputIdentity::capture_verified(&media).expect("capture verified");
+        assert!(verified_a.matches_metadata(&verified_b));
+        assert_ne!(verified_a.content_digest, verified_b.content_digest);
+        assert!(verified_b.still_matches(&media));
+    }
+
+    #[test]
+    fn legacy_identity_json_deserializes_without_content_digest() {
+        let legacy = r#"{"path":"m.wav","size_bytes":4,"modified_unix_ms":7}"#;
+        let identity: InputIdentity = serde_json::from_str(legacy).expect("parse legacy");
+        assert_eq!(identity.size_bytes, 4);
+        assert!(identity.content_digest.is_none());
     }
 
     #[test]

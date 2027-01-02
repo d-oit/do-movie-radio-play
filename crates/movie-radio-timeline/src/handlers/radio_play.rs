@@ -104,6 +104,7 @@ pub fn handle_radio_play(movie: PathBuf, opts: RadioPlayOptions) -> Result<()> {
             &cache,
             !opts.no_auto_cues,
             tuning.evidence_floor,
+            None,
         );
         ctx.subtitles_derived = found.as_ref().is_some_and(|c| c.derived);
         ctx.subtitles_path = found.map(|c| c.path);

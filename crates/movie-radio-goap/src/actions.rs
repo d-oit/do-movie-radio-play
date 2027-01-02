@@ -48,7 +48,11 @@ impl Action for DecodeMovie {
             return Ok(());
         }
         info!(movie = %ctx.movie_path.display(), "Decoding movie audio");
-        let audio = crate::OriginalAudio::decode(&ctx.movie_path, ctx.sample_rate)?;
+        let audio = crate::OriginalAudio::decode_with_track(
+            &ctx.movie_path,
+            ctx.sample_rate,
+            ctx.audio_track,
+        )?;
         info!(samples = audio.len(), "Movie decoded to spool file");
         ctx.original_audio = Some(audio);
         Ok(())
